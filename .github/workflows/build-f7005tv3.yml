@@ -52,6 +52,21 @@ jobs:
           echo "UPSTREAM_BRANCH=$UPSTREAM_BRANCH" >> "$GITHUB_ENV"
           echo "Upstream: $UPSTREAM_BRANCH @ $SHORT_SHA ($COMMIT_DATE) - $COMMIT_MSG"
 
+      - name: Restore build cache (dl + toolchain + ccache)
+        uses: actions/cache@v4
+        with:
+          path: |
+            zwrt/dl
+            zwrt/staging_dir/host
+            zwrt/staging_dir/hostpkg
+            zwrt/staging_dir/toolchain-*
+            zwrt/build_dir/host
+            zwrt/build_dir/toolchain-*
+            ~/.ccache
+          key: zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-${{ env.SHORT_SHA }}
+          restore-keys: |
+            zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-
+
       - name: Update and install feeds
         working-directory: zwrt
         run: |
@@ -66,9 +81,10 @@ jobs:
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y
           CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          CONFIG_CCACHE=y
           EOF
           make defconfig
-          grep -E 'CONFIG_TARGET_zte|f7005tv3|luci-i18n-base-zh-cn' .config || true
+          grep -E 'CONFIG_TARGET_zte|f7005tv3|luci-i18n-base-zh-cn|CONFIG_CCACHE' .config || true
 
       - name: Download source packages
         working-directory: zwrt
