@@ -138,6 +138,7 @@ jobs:
           EOF
           )
           gh release create "$TAG" release_out/* \
+            --repo "${{ github.repository }}" \
             --title "ZWRT F7005TV3 (${BUILD_DATE} / ${SHORT_SHA})" \
             --notes "$NOTES" || \
-          gh release upload "$TAG" release_out/* --clobber
+          gh release upload "$TAG" release_out/* --repo "${{ github.repository }}" --clobber
