@@ -1,0 +1,127 @@
+name: Build ZWRT for ZTE F7005TV3
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Upstream fxfall/ZWRT branch'
+        required: false
+        default: 'next'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install ZWRT build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler fastjar flex gawk gettext \
+            gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz msmtp ninja-build p7zip p7zip-full \
+            patch pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone fxfall/ZWRT
+        env:
+          UPSTREAM_BRANCH: ${{ github.event.inputs.branch || 'next' }}
+        run: |
+          git clone --depth=1 -b "$UPSTREAM_BRANCH" https://github.com/fxfall/ZWRT.git zwrt
+          cd zwrt
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          COMMIT_DATE=$(git log -1 --format=%cs)
+          COMMIT_MSG=$(git log -1 --format=%s)
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          echo "COMMIT_DATE=$COMMIT_DATE" >> "$GITHUB_ENV"
+          echo "COMMIT_MSG=$COMMIT_MSG" >> "$GITHUB_ENV"
+          echo "UPSTREAM_BRANCH=$UPSTREAM_BRANCH" >> "$GITHUB_ENV"
+          echo "Upstream: $UPSTREAM_BRANCH @ $SHORT_SHA ($COMMIT_DATE) - $COMMIT_MSG"
+
+      - name: Update and install feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure zte_f7005tv3
+        working-directory: zwrt
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          EOF
+          make defconfig
+          grep -E 'CONFIG_TARGET_zte|f7005tv3|luci-i18n-base-zh-cn' .config || true
+
+      - name: Download source packages
+        working-directory: zwrt
+        run: |
+          make download -j$(nproc) || make download -j1 V=s
+          find dl -size -1024c -exec ls -l {} \; -exec rm -f {} \;
+
+      - name: Compile firmware
+        working-directory: zwrt
+        run: |
+          echo "CPU cores: $(nproc)"
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Stage release files
+        run: |
+          mkdir -p release_out
+          TARGET_DIR="zwrt/bin/targets/zte/zx279133"
+          ls -la "$TARGET_DIR"
+          cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/
+          cp "$TARGET_DIR"/*f7005tv3*sysupgrade*.bin release_out/
+          cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/test.itb
+          cd release_out
+          sha256sum * > sha256sums.txt
+          ls -lh
+          cat sha256sums.txt
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-f7005tv3-${{ env.SHORT_SHA }}
+          path: release_out/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BUILD_DATE=$(date -u +%Y%m%d)
+          TAG="f7005tv3-${BUILD_DATE}-${SHORT_SHA}"
+          NOTES=$(cat <<EOF
+          Built from [fxfall/ZWRT](https://github.com/fxfall/ZWRT) branch \`${UPSTREAM_BRANCH}\` @ \`${SHORT_SHA}\` (${COMMIT_DATE}).
+
+          - Upstream commit: ${COMMIT_MSG}
+          - Target profile: \`zte_f7005tv3\` (ZTE ZXHN F7005TV3, HW V3.1, vid=4)
+          - Extra packages: \`luci-i18n-base-zh-cn\`
+
+          ### SHA256
+          \`\`\`text
+          $(cat release_out/sha256sums.txt)
+          \`\`\`
+          EOF
+          )
+          gh release create "$TAG" release_out/* \
+            --title "ZWRT F7005TV3 (${BUILD_DATE} / ${SHORT_SHA})" \
+            --notes "$NOTES" || \
+          gh release upload "$TAG" release_out/* --clobber
