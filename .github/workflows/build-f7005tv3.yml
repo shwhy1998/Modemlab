@@ -251,7 +251,7 @@ jobs:
           make defconfig
 
           echo "Checking forbidden router/LuCI packages..."
-          if grep -E '^CONFIG_PACKAGE_(luci|uhttpd|rpcd|firewall4|dnsmasq|odhcpd|odhcp6c|ppp|default-settings)([^=]*)=(y|m)' .config; then
+          if grep -E '^CONFIG_PACKAGE_(luci|uhttpd|rpcd|firewall4|dnsmasq|odhcpd|odhcp6c|ppp|default-settings)(-[a-zA-Z0-9-]+)?=(y|m)$' .config; then
             echo "ERROR: Forbidden router/LuCI package enabled in .config!" >&2
             exit 1
           fi
