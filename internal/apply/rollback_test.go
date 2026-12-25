@@ -215,7 +215,10 @@ func TestTimeoutAutoRollback(t *testing.T) {
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		got, _ := os.ReadFile(filepath.Join(etcDir, "pon"))
-		if string(got) == "orig-pon" {
+		cmdMu.Lock()
+		joined := strings.Join(cmds, "\n")
+		cmdMu.Unlock()
+		if string(got) == "orig-pon" && strings.Contains(joined, "/etc/init.d/zte-pond restart") {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
