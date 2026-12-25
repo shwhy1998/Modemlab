@@ -313,6 +313,12 @@ func (m *Manager) Rollback(token string) error {
 					_ = os.Chmod(f.SrcPath, mode)
 				}
 			} else {
+				if f.SnapKey == "iptv-mcast-iso" {
+					if _, err := os.Stat(f.SrcPath); err == nil {
+						_, _ = run(f.SrcPath, "disable")
+					}
+					_, _ = run("nft", "delete", "table", "bridge", "iptv_mcast_iso")
+				}
 				_ = os.Remove(f.SrcPath)
 			}
 		}

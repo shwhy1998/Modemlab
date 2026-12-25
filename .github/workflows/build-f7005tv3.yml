@@ -126,10 +126,11 @@ jobs:
           import re
           import sys
 
-          pattern = re.compile(r'^(luci.*|uhttpd.*|rpcd.*|firewall4|dnsmasq.*|odhcp6c|odhcpd.*|ppp|ppp-mod-pppoe)$')
+          pattern = re.compile(r'^(luci.*|uhttpd.*|rpcd.*|firewall4|dnsmasq.*|odhcp6c|odhcpd.*|ppp|ppp-mod-pppoe|default-settings.*)$')
           targets = [
               pathlib.Path('zwrt/target/linux/zte/image/pon-onus.mk'),
               pathlib.Path('zwrt/target/linux/zte/zx279133/target.mk'),
+              pathlib.Path('zwrt/include/target.mk'),
           ]
 
           for path in targets:
@@ -244,11 +245,13 @@ jobs:
           # CONFIG_PACKAGE_odhcpd-ipv6only is not set
           # CONFIG_PACKAGE_ppp is not set
           # CONFIG_PACKAGE_ppp-mod-pppoe is not set
+          # CONFIG_PACKAGE_default-settings is not set
+          # CONFIG_PACKAGE_default-settings-chn is not set
           EOF
           make defconfig
 
           echo "Checking forbidden router/LuCI packages..."
-          if grep -E '^CONFIG_PACKAGE_(luci|uhttpd|rpcd|firewall4|dnsmasq|odhcpd|odhcp6c|ppp)([^=]*)=(y|m)' .config; then
+          if grep -E '^CONFIG_PACKAGE_(luci|uhttpd|rpcd|firewall4|dnsmasq|odhcpd|odhcp6c|ppp|default-settings)([^=]*)=(y|m)' .config; then
             echo "ERROR: Forbidden router/LuCI package enabled in .config!" >&2
             exit 1
           fi

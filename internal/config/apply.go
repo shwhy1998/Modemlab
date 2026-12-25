@@ -653,8 +653,7 @@ func renderIPTVMcastIsoScript(cfg model.BridgePageConfig) string {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh /etc/rc.common\n")
 	b.WriteString("# Managed by Modemlab\n")
-	b.WriteString("START=99\n")
-	b.WriteString("USE_PROCD=0\n\n")
+	b.WriteString("START=99\n\n")
 	b.WriteString("start() {\n")
 	b.WriteString(fmt.Sprintf("\t[ -w /sys/module/npu_pon/parameters/l2br_epon_untagged ] && echo %s > /sys/module/npu_pon/parameters/l2br_epon_untagged\n", eponFlag))
 	b.WriteString(fmt.Sprintf("\t[ -w /sys/module/npu_pon/parameters/l2br_gpon_untagged ] && echo %s > /sys/module/npu_pon/parameters/l2br_gpon_untagged\n", gponFlag))
@@ -662,6 +661,7 @@ func renderIPTVMcastIsoScript(cfg model.BridgePageConfig) string {
 	var nftRules []string
 	for _, br := range cfg.Bridges {
 		if br.McastVLAN > 0 {
+			b.WriteString(fmt.Sprintf("\t_i=0\n\twhile [ ! -w /sys/class/net/pon.%d/brport/learning ] && [ \"$_i\" -lt 3 ]; do\n\t\t_i=$((_i + 1))\n\t\tsleep 1\n\tdone\n", br.McastVLAN))
 			b.WriteString(fmt.Sprintf("\t[ -w /sys/class/net/pon.%d/brport/learning ] && echo 0 > /sys/class/net/pon.%d/brport/learning\n", br.McastVLAN, br.McastVLAN))
 			b.WriteString(fmt.Sprintf("\t[ -w /sys/class/net/pon.%d/brport/unicast_flood ] && echo 0 > /sys/class/net/pon.%d/brport/unicast_flood\n", br.McastVLAN, br.McastVLAN))
 			if br.PONVLAN > 0 {
@@ -673,9 +673,10 @@ func renderIPTVMcastIsoScript(cfg model.BridgePageConfig) string {
 		}
 	}
 
-	b.WriteString("\tnft delete table bridge iptv_mcast_iso 2>/dev/null || true\n")
 	if len(nftRules) > 0 {
 		b.WriteString("\tnft -f - <<'EOF'\n")
+		b.WriteString("table bridge iptv_mcast_iso\n")
+		b.WriteString("delete table bridge iptv_mcast_iso\n")
 		b.WriteString("table bridge iptv_mcast_iso {\n")
 		b.WriteString("\tchain forward {\n")
 		b.WriteString("\t\ttype filter hook forward priority 0; policy accept;\n")
@@ -685,6 +686,8 @@ func renderIPTVMcastIsoScript(cfg model.BridgePageConfig) string {
 		b.WriteString("\t}\n")
 		b.WriteString("}\n")
 		b.WriteString("EOF\n")
+	} else {
+		b.WriteString("\tnft delete table bridge iptv_mcast_iso 2>/dev/null || true\n")
 	}
 	b.WriteString("}\n")
 	return b.String()

@@ -990,7 +990,9 @@
       showToast(`网桥名 ${editingDraft.name} 已存在，请换一个名称`);
       return;
     }
-    editingDraft.lan_ports = ["lan1"];
+    if (!Array.isArray(editingDraft.lan_ports) || !editingDraft.lan_ports.length) {
+      editingDraft.lan_ports = ["lan1"];
+    }
     if (editingBridgeIdx < 0) currentBridgeCfg.bridges.push(editingDraft);
     else currentBridgeCfg.bridges[editingBridgeIdx] = editingDraft;
     closeBridgeModal();
@@ -1128,6 +1130,8 @@
       refreshOverview();
       loadPON();
       loadBridge();
+      loadNTP();
+      loadSSH();
     } catch (e) {
       showToast(e.message);
     }

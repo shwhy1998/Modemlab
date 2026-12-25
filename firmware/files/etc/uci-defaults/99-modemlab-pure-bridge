@@ -2,6 +2,7 @@
 
 # Enable Modemlab console autostart
 [ -x /etc/init.d/modemlab ] && /etc/init.d/modemlab enable
+[ -x /etc/init.d/iptv-mcast-iso ] && /etc/init.d/iptv-mcast-iso enable
 
 # Ensure Dropbear anti-lockout defaults
 DROPBEAR_CHANGED=0

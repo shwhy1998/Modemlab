@@ -961,3 +961,93 @@ func TestSSHRollbackAndBridgeDeferredReloadAndExportImportAndReset(t *testing.T)
 		t.Fatalf("expected firstboot -y and reboot, got:\n%s", gotReset)
 	}
 }
+
+func TestFirmwareUpgradeLocksVerify(t *testing.T) {
+	origDelay := defaultFirmwareUpgradeDelay
+	defaultFirmwareUpgradeDelay = 10 * time.Millisecond
+	t.Cleanup(func() {
+		defaultFirmwareUpgradeDelay = origDelay
+	})
+
+	tmp := t.TempDir()
+	fwPath := filepath.Join(tmp, "fw-lock.bin")
+	payload := []byte("fake-f7005tv3-image-for-lock-test")
+	sum := sha256.Sum256(payload)
+	wantSHA := hex.EncodeToString(sum[:])
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+
+	srv, _ := newTestServer(false, false)
+	srv.SetFirmwareOptions(fwPath, 1024, func(name string, args ...string) (string, error) {
+		if name == "sysupgrade" && len(args) > 0 && args[0] == "-T" {
+			return "ok", nil
+		}
+		if name == "sysupgrade" {
+			startOnce.Do(func() { close(started) })
+			<-release
+			return "boom", fmt.Errorf("exit 1")
+		}
+		return "", nil
+	})
+	h := srv.Handler()
+
+	// 1. Verify succeeds and returns SHA256
+	buf, ct := makeMultipartFirmware(t, "zwrt-lock.bin", payload)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/system/firmware/verify", buf)
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on initial verify, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var vres FirmwareVerifyResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &vres)
+	if !vres.Valid || vres.SHA256 != wantSHA {
+		t.Fatalf("unexpected verify response: %+v", vres)
+	}
+
+	// 2. Trigger upgrade
+	upBody := fmt.Sprintf(`{"sha256":%q,"keep_config":true}`, wantSHA)
+	recUp := httptest.NewRecorder()
+	h.ServeHTTP(recUp, httptest.NewRequest(http.MethodPost, "/api/v1/system/firmware/upgrade", bytes.NewBufferString(upBody)))
+	if recUp.Code != http.StatusOK || !strings.Contains(recUp.Body.String(), `"started":true`) {
+		t.Fatalf("expected 200 started:true on upgrade, got %d: %s", recUp.Code, recUp.Body.String())
+	}
+
+	// 3. Wait for async sysupgrade to start and block
+	select {
+	case <-started:
+	case <-time.After(1 * time.Second):
+		t.Fatalf("timeout waiting for async sysupgrade start")
+	}
+
+	// 4. Concurrent verify while upgrade is running must return 409 Conflict
+	buf2, ct2 := makeMultipartFirmware(t, "zwrt-lock2.bin", payload)
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/system/firmware/verify", buf2)
+	req2.Header.Set("Content-Type", ct2)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict while upgrade in progress, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+
+	// 5. Release upgrade to fail -> fwBusy must be cleared so subsequent verify returns 200 OK
+	close(release)
+	deadline := time.Now().Add(1 * time.Second)
+	for {
+		buf3, ct3 := makeMultipartFirmware(t, "zwrt-lock3.bin", payload)
+		req3 := httptest.NewRequest(http.MethodPost, "/api/v1/system/firmware/verify", buf3)
+		req3.Header.Set("Content-Type", ct3)
+		rec3 := httptest.NewRecorder()
+		h.ServeHTTP(rec3, req3)
+		if rec3.Code == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fwBusy remained locked after failed upgrade; last status=%d body=%s", rec3.Code, rec3.Body.String())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}

@@ -18,6 +18,8 @@ const (
 	defaultFirmwarePath           = "/tmp/modemlab-fw.bin"
 )
 
+var defaultFirmwareUpgradeDelay = 1 * time.Second
+
 type firmwareState struct {
 	valid      bool
 	sha256     string
@@ -234,14 +236,12 @@ func (s *Server) handleFirmwareUpgrade(w http.ResponseWriter, r *http.Request) {
 	s.fwMu.Lock()
 	if s.fwBusy {
 		s.fwMu.Unlock()
-		writeErr(w, http.StatusConflict, "固件校验正在进行中，请稍后重试")
+		writeErr(w, http.StatusConflict, "已有固件校验或刷写任务在进行中，请稍候")
 		return
 	}
 	st := s.fwState
 	fwPath := s.fwPath
 	runner := s.fwRunner
-	s.fwMu.Unlock()
-
 	if fwPath == "" {
 		fwPath = defaultFirmwarePath
 	}
@@ -250,15 +250,18 @@ func (s *Server) handleFirmwareUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !st.valid || st.sha256 == "" || !strings.EqualFold(strings.TrimSpace(req.SHA256), st.sha256) {
+		s.fwMu.Unlock()
 		writeErr(w, http.StatusBadRequest, "固件尚未通过校验或 SHA256 不匹配，请先执行镜像校验")
 		return
 	}
 	if _, err := os.Stat(fwPath); err != nil {
+		s.fwMu.Unlock()
 		writeErr(w, http.StatusBadRequest, "暂存固件文件已失效，请重新上传校验")
 		return
 	}
 
 	if s.mock {
+		s.fwMu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"started": false,
 			"mock":    true,
@@ -273,13 +276,18 @@ func (s *Server) handleFirmwareUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	args = append(args, fwPath)
 
-	// Clear verified state so it cannot be triggered twice; run asynchronously so HTTP response flushes.
-	s.fwMu.Lock()
+	// Mark busy and clear verified state atomically so concurrent verify/upgrade cannot race or trigger twice.
+	s.fwBusy = true
 	s.fwState = firmwareState{}
+	delay := defaultFirmwareUpgradeDelay
 	s.fwMu.Unlock()
 
-	time.AfterFunc(1*time.Second, func() {
-		_, _ = runner("sysupgrade", args...)
+	time.AfterFunc(delay, func() {
+		if _, err := runner("sysupgrade", args...); err != nil {
+			s.fwMu.Lock()
+			s.fwBusy = false
+			s.fwMu.Unlock()
+		}
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{

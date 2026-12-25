@@ -204,7 +204,14 @@ network.if_old.device='br-old'
 		t.Fatalf("expected iptv-mcast-iso script written: %v", err)
 	}
 	script := string(scriptBytes)
-	if !strings.Contains(script, "table bridge iptv_mcast_iso") || !strings.Contains(script, `iifname "pon.51" oifname "pon.85" drop`) {
+	if strings.Contains(script, "USE_PROCD") {
+		t.Fatalf("iptv-mcast-iso must not define USE_PROCD:\n%s", script)
+	}
+	if !strings.Contains(script, "while [ ! -w /sys/class/net/pon.51/brport/learning ]") {
+		t.Fatalf("expected brport/learning bounded wait loop in iptv-mcast-iso:\n%s", script)
+	}
+	atomicHeader := "table bridge iptv_mcast_iso\ndelete table bridge iptv_mcast_iso\ntable bridge iptv_mcast_iso {"
+	if !strings.Contains(script, atomicHeader) || !strings.Contains(script, `iifname "pon.51" oifname "pon.85" drop`) {
 		t.Fatalf("unexpected iptv-mcast-iso content:\n%s", script)
 	}
 
@@ -231,6 +238,17 @@ network.if_old.device='br-old'
 	postReload := strings.Join(cmds, "\n")
 	if !strings.Contains(postReload, "/etc/init.d/network reload") || !strings.Contains(postReload, initPath+" start") {
 		t.Fatalf("expected reloadFn to invoke network reload and iptv-mcast-iso start:\n%s", postReload)
+	}
+	noMcastBytes, err := os.ReadFile(initPath)
+	if err != nil {
+		t.Fatalf("expected updated iptv-mcast-iso script: %v", err)
+	}
+	noMcastScript := string(noMcastBytes)
+	if strings.Contains(noMcastScript, "USE_PROCD") {
+		t.Fatalf("updated iptv-mcast-iso must not define USE_PROCD:\n%s", noMcastScript)
+	}
+	if !strings.Contains(noMcastScript, "nft delete table bridge iptv_mcast_iso 2>/dev/null || true") {
+		t.Fatalf("expected delete table command when no McastVLAN:\n%s", noMcastScript)
 	}
 
 	// Verify mid-write failure propagates error cleanly

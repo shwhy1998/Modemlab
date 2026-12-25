@@ -164,6 +164,12 @@ func TestRealSnapshotConfirmAndManualRollback(t *testing.T) {
 	if !strings.Contains(joined, "/etc/init.d/network reload") {
 		t.Fatalf("expected network reload on bridge rollback, got:\n%s", joined)
 	}
+	if !strings.Contains(joined, iptvInit+" disable") {
+		t.Fatalf("expected iptv-mcast-iso disable on bridge rollback when newly created, got:\n%s", joined)
+	}
+	if !strings.Contains(joined, "nft delete table bridge iptv_mcast_iso") {
+		t.Fatalf("expected nft delete table bridge iptv_mcast_iso on bridge rollback when newly created, got:\n%s", joined)
+	}
 }
 
 func TestTimeoutAutoRollback(t *testing.T) {
