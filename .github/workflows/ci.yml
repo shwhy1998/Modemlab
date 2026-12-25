@@ -34,6 +34,24 @@ jobs:
       - name: Check JS syntax
         run: node --check web/app.js
 
+      - name: Validate firmware overlay scripts
+        run: |
+          for f in \
+            firmware/files/etc/init.d/modemlab \
+            firmware/files/etc/uci-defaults/99-modemlab-pure-bridge; do
+            test -f "$f"
+            if LC_ALL=C grep -q $'\r' "$f"; then
+              echo "CR byte found in $f" >&2
+              exit 1
+            fi
+            sh -n "$f"
+          done
+          test -s firmware/files/lib/upgrade/keep.d/modemlab
+          if LC_ALL=C grep -q $'\r' firmware/files/lib/upgrade/keep.d/modemlab; then
+            echo "CR byte found in firmware/files/lib/upgrade/keep.d/modemlab" >&2
+            exit 1
+          fi
+
       - name: Run go vet
         run: go vet ./...
 
