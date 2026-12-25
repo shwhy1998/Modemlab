@@ -1,0 +1,88 @@
+# F7005TV3 免拆机刷机工具套件
+
+面向 **ZTE ZXHN F7005TV3（HW V3.1，256 MiB SPI-NAND，`ZX279133`）** 的纯离线免拆机刷机工具集，配合 `Modemlab` 精简纯桥接固件使用。
+
+> **风险提示（必读）**
+>
+> - 本工具**仅适用于 F7005TV3 HW V3.1**（原厂 `mtd1=3M` `u-boot`、`mtd3=4M` `parameter tags`；ZWRT 目标布局 `kernel=16M@0x01700000`、`ubi=216M@0x02700000`）。
+> - **严禁用于 F7005MV3 或其他型号/闪存布局设备**。
+> - **严禁擦写 Bootloader 代码区（`0x000000–0x27ffff`）**；本工具仅操作环境变量块（`/dev/mtd1 @ 0x280000`，128 KiB）。
+> - 刷机前强烈建议先完整备份 `mtd1`、`mtd2`、`mtd3`、`mtd4`、`mtd5`、`mtd8`、`mtd9` 并妥善离线保存。
+
+## 组件说明
+
+| 组件 | 路径 / 产物 | 说明 |
+| --- | --- | --- |
+| `flash-console` | `flash-console-windows-amd64.exe` | 本地 Web 刷机控制台（默认 `http://127.0.0.1:8787`），内置受限 TFTP 服务端（UDP 69），全程动态校验 CRC32 / MD5 / SHA256 |
+| `mtd-env-tool` | `mtd-env-tool-linux-arm64` | 运行在光猫端的 Linux arm64 静态 MTD ioctl 安全擦写工具（坏块检测、页对齐写入、全量逐字节回读校验） |
+| `gen-env` | `gen-env` | 可选离线 CLI：当已有原厂 `mtd1_u-boot.bin`（3 MiB）或 `env_stock.bin`（128 KiB）时，直接生成 `backup/env_stock.bin` 与 `env_final.bin` |
+
+## 刷机前准备
+
+1. **物理连接**：拔掉光猫光纤；用网线直连光猫 **千兆 LAN 口（LAN2 / LAN3 / LAN4）**——注意：**切勿插 2.5G 口（LAN1）**，原厂 U-Boot TFTP 仅在千兆口工作。
+2. **电脑网络**：将有线网卡设为静态 IP `192.168.1.100 / 255.255.255.0`（或启动 `flash-console` 时用 `-pc-ip` 指定），并确保系统防火墙放行 **UDP 69** 入站流量。
+3. **开启原厂 Telnet**：按对应固件方法提前开启光猫原厂 Telnet（`192.168.1.1:23`），记录登录账号与密码（`flash-console` 不内置任何默认密码）。
+4. **目录放置**：将以下文件置于同一工作目录（固件可放在 `firmware/` 子目录）：
+   - `flash-console-windows-amd64.exe`（或本机编译的 `flash-console`）
+   - `mtd-env-tool-linux-arm64`
+   - `firmware/test.itb`（即 `*f7005tv3*initramfs*.itb`）
+   - `firmware/*f7005tv3*sysupgrade*.bin`（或重命名为 `sysupgrade.bin`）
+
+## 从源码编译
+
+### Windows PowerShell
+
+```powershell
+# 编译光猫端静态安全写工具 (linux/arm64)
+$env:GOOS="linux"; $env:GOARCH="arm64"; $env:CGO_ENABLED="0"
+go build -trimpath -ldflags="-s -w" -o dist/mtd-env-tool-linux-arm64 ./tools/flasher/cmd/mtd-env-tool
+
+# 编译本地控制台 (windows/amd64)
+$env:GOOS="windows"; $env:GOARCH="amd64"; $env:CGO_ENABLED="0"
+go build -trimpath -ldflags="-s -w" -o dist/flash-console-windows-amd64.exe ./tools/flasher/cmd/flash-console
+
+# 可选：编译离线 env 生成器
+Remove-Item Env:GOOS,Env:GOARCH,Env:CGO_ENABLED -ErrorAction SilentlyContinue
+go build -trimpath -o dist/gen-env.exe ./tools/flasher/cmd/gen-env
+```
+
+### Linux / macOS
+
+```bash
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+  go build -trimpath -ldflags="-s -w" -o dist/mtd-env-tool-linux-arm64 ./tools/flasher/cmd/mtd-env-tool
+go build -trimpath -ldflags="-s -w" -o dist/flash-console ./tools/flasher/cmd/flash-console
+go build -trimpath -o dist/gen-env ./tools/flasher/cmd/gen-env
+```
+
+### 离线生成 env（可选）
+
+```bash
+./dist/gen-env -in /path/to/mtd1_u-boot.bin -out-dir ./work -server-ip 192.168.1.100
+```
+
+## 分步刷机流程
+
+启动 `flash-console`（监听 UDP 69 可能需要管理员 / root 权限），在浏览器填入原厂 Telnet 账号密码后依次执行：
+
+1. **步骤 0：备份原厂 env 并合成 `env_final.bin`**
+   - 自动校验原厂 `/proc/mtd`（`mtd1=3M u-boot`、`mtd3=4M parameter tags`）。
+   - 执行 `mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_stock.bin`，经受限 TFTP 上传（仅允许 `env_stock.bin` 且上限 128 KiB），核对光猫 MD5 与 CRC32 后写入 `backup/env_stock.bin`。
+   - 保留原厂全部其他变量顺序，仅更新 `serverip`、`mtdparts`、`bootcmd` 生成 `env_final.bin`。
+2. **步骤 1：写入并双重校验 `env_final.bin`**
+   - 校验本地 `env_final.bin`（CRC32、`mtdparts`、`bootcmd`）及 `mtd_env_tool` 后精准擦写 `/dev/mtd1 @ 0x280000`（128 KiB）。
+   - `mtd_env_tool` 内部逐字节回读后，再由原厂 `mtd_debug read` + `md5sum` 二次独立复核。
+   - **若校验失败切勿重启**，立即点击「紧急回退：恢复 `env_stock.bin`」并确认回读通过。
+3. **步骤 2：重启并通过 TFTP 引导 `test.itb`**
+   - 确认 TFTP 处于运行中且 `test.itb` 就绪后发送 `reboot`。
+   - 约 30–60 秒后状态栏出现 **ZWRT SSH 在线** 即可继续下一步。
+4. **步骤 3：格式化 `mtd7` 并刷入正式固件**
+   - 自动核对 ZWRT `/proc/mtd`（`mtd2=4M`、`mtd6=16M`、`mtd7=216M ubi`）→ `ubidetach -m 7` → `ubiformat /dev/mtd7 -y` → 上传 `sysupgrade.bin` 并校验 SHA256 → 执行 `sysupgrade -n`。
+   - 等待 30–60 秒设备自动重启完成，期间**切勿断电**。
+5. **步骤 4：进入 Modemlab 配置业务**
+   - 浏览器打开 `http://192.168.1.1`（Modemlab 控制台），在「光口认证」填写宽带 LOID/SN 与制式，在「通道转发」配置宽带与 IPTV 二层桥接通道。
+   - 插回光纤，并将主路由 WAN 口接至光猫 **2.5G 口（`lan1`）**。
+
+## 安全与隐私说明
+
+- `backup/env_stock.bin`、`env_final.bin` 及各 MTD 分区完整备份均可能包含设备 MAC、SN 或运营商参数，**请仅在本地离线保存，严禁上传或提交至任何公开仓库**。

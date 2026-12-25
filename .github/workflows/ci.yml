@@ -58,7 +58,10 @@ jobs:
       - name: Run tests with race detector
         run: go test -race -count=1 ./...
 
-      - name: Build static linux/arm64 binary
+      - name: Build Modemlab and flasher binaries
         run: |
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/modemlab-linux-arm64 ./cmd/modemlab
-          ls -lh dist/modemlab-linux-arm64
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/mtd-env-tool-linux-arm64 ./tools/flasher/cmd/mtd-env-tool
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/flash-console-windows-amd64.exe ./tools/flasher/cmd/flash-console
+          go build -trimpath -o dist/gen-env ./tools/flasher/cmd/gen-env
+          ls -lh dist/

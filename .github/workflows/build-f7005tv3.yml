@@ -48,7 +48,9 @@ jobs:
           go test -count=1 ./...
           mkdir -p modemlab_bin
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/modemlab ./cmd/modemlab
-          ls -lh modemlab_bin/modemlab
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/mtd-env-tool-linux-arm64 ./tools/flasher/cmd/mtd-env-tool
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/flash-console-windows-amd64.exe ./tools/flasher/cmd/flash-console
+          ls -lh modemlab_bin/
 
       - name: Free disk space on runner
         run: |
@@ -313,6 +315,8 @@ jobs:
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/
           cp "$TARGET_DIR"/*f7005tv3*sysupgrade*.bin release_out/
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/test.itb
+          cp modemlab_bin/mtd-env-tool-linux-arm64 release_out/
+          cp modemlab_bin/flash-console-windows-amd64.exe release_out/
           cd release_out
           sha256sum * > sha256sums.txt
           ls -lh

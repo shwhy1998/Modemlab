@@ -34,6 +34,16 @@ $env:GOOS="linux"; $env:GOARCH="arm64"; $env:CGO_ENABLED="0"
 go build -trimpath -ldflags="-s -w" -o dist/modemlab-linux-arm64 ./cmd/modemlab
 ```
 
+## 免拆机刷机工具（F7005TV3 HW V3.1）
+
+仓库 `tools/flasher/` 提供纯离线免拆机刷机工具源码，详见 [`tools/flasher/README.md`](tools/flasher/README.md)：
+
+- **`flash-console`**：本地 Web 刷机控制台（默认 `127.0.0.1:8787`），内置受限 TFTP（UDP 69），全程动态校验 CRC32 / MD5 / SHA256。
+- **`mtd-env-tool`**：光猫端 Linux `arm64` 静态 MTD ioctl 安全擦写工具（坏块检查、页对齐写入、全量回读校验）。
+- **`gen-env`**：可选离线 env 生成 CLI（从 `mtd1_u-boot.bin` 或 `env_stock.bin` 生成 `env_final.bin`）。
+
+工具二进制由 GitHub Actions 自动构建发布（仓库内不提交预编译产物）。**请勿将个人 MTD 完整备份或 `env_stock.bin` 提交至任何公开仓库。**
+
 ## 固件云编译产物（Releases）
 
 GitHub Actions 基于 `fxfall/ZWRT`（`zte_f7005tv3`）构建并发布：
@@ -41,4 +51,5 @@ GitHub Actions 基于 `fxfall/ZWRT`（`zte_f7005tv3`）构建并发布：
 - `immortalwrt-zte-zx279133-zte_f7005tv3-initramfs.itb`（内存试跑/首刷版）
 - `test.itb`（与 `initramfs.itb` 一致，方便 TFTP 引导）
 - `immortalwrt-zte-zx279133-zte_f7005tv3-squashfs-sysupgrade.bin`（正式刷入闪存版）
+- `mtd-env-tool-linux-arm64`、`flash-console-windows-amd64.exe`（免拆机刷机工具）
 - `sha256sums.txt`（SHA256 校验表）
