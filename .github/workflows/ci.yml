@@ -65,3 +65,11 @@ jobs:
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/flash-console-windows-amd64.exe ./tools/flasher/cmd/flash-console
           go build -trimpath -o dist/gen-env ./tools/flasher/cmd/gen-env
           ls -lh dist/
+
+      - name: Upload Modemlab binary artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@v4
+        with:
+          name: modemlab-linux-arm64
+          path: dist/modemlab-linux-arm64
+          retention-days: 14

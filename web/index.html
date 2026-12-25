@@ -213,7 +213,7 @@
               <div class="card-head">
                 <div>
                   <h2>实时带宽趋势</h2>
-                  <p class="sub-note">LAN1 2.5G 实时速率（每 2 秒采样）</p>
+                  <p class="sub-note">物理网口实时速率（每 2 秒采样）</p>
                 </div>
                 <div class="chart-legend tabular">
                   <span class="legend-item"><i class="leg-dot leg-rx"></i>下行 <b id="legRx">0.0</b> Mbps</span>
@@ -503,7 +503,7 @@
                   <span class="pill ok">纯桥接</span>
                 </div>
                 <div class="stat-card-title">二层直通</div>
-                <div class="mode-card-sub">单口 2.5G 复用 · 无 NAT / 无 DHCP</div>
+                <div class="mode-card-sub">4 网口自由分配 · 无 NAT / 无 DHCP</div>
               </div>
               <div class="stat-card">
                 <div class="stat-card-top">
@@ -524,10 +524,10 @@
               <div class="stat-card">
                 <div class="stat-card-top">
                   <span class="mode-family">下联 VLAN 规划</span>
-                  <span class="pill" id="brLanPill">LAN1 2.5G</span>
+                  <span class="pill" id="brLanPill">4 网口</span>
                 </div>
                 <div class="stat-card-title" id="brLanTitle">--</div>
-                <div class="mode-card-sub tabular" id="brLanSub">统计发往主路由的通道映射</div>
+                <div class="mode-card-sub tabular" id="brLanSub">统计光口到各出站网口的通道映射</div>
               </div>
             </div>
 
@@ -537,7 +537,7 @@
                 <div class="card-head">
                   <div>
                     <h2>业务通道</h2>
-                    <p class="sub-note">光纤到 LAN1 二层映射</p>
+                    <p class="sub-note">光纤到 LAN1~LAN4 二层映射</p>
                   </div>
                   <div class="head-actions">
                     <button type="button" class="btn btn-ghost btn-sm" id="btnAddBroadband">+ 宽带</button>
@@ -553,7 +553,7 @@
                     <h2>硬件直通与管理入口</h2>
                     <p class="sub-note">PPU 卸载与管理地址</p>
                   </div>
-                  <span class="pill">LAN1 2.5G</span>
+                  <span class="pill">1×2.5G + 3×1G</span>
                 </div>
                 <div class="setting-list">
                   <label class="setting-row setting-row-toggle">
@@ -603,12 +603,12 @@
               </article>
             </div>
 
-            <!-- Row 3: Live Single-Port VLAN Multiplexing Topology -->
+            <!-- Row 3: Live L2 Bridging & Port Mapping Topology -->
             <article class="card">
               <div class="card-head reg-head">
                 <div>
-                  <h2>LAN1 2.5G 单口复用拓扑预览</h2>
-                  <p class="sub-note">核对发往主路由的 VLAN 映射</p>
+                  <h2>二层转发拓扑预览</h2>
+                  <p class="sub-note">核对光口到 LAN1~LAN4 的桥接与 VLAN 映射</p>
                 </div>
                 <div class="ddm-chips tabular" id="topoSummaryChips"></div>
               </div>
@@ -905,6 +905,30 @@
                 </div>
               </article>
             </div>
+
+            <!-- Row 2: Hot-update single Go binary without rebooting modem -->
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h2>控制台热更新</h2>
+                  <p class="sub-note">仅更新 Modemlab 单二进制，光猫不重启、宽带与 IPTV 零断网</p>
+                </div>
+                <span class="pill mono">modemlab-linux-arm64</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-name">上传新版本二进制</div>
+                  <div class="setting-desc mono" id="selfUpdateInfo">选择交叉编译或 CI 产出的 modemlab-linux-arm64（自动校验 ARM64 ELF 与版本试跑）</div>
+                </div>
+                <div class="head-actions">
+                  <label class="btn btn-ghost btn-sm sys-action-btn">
+                    选择文件
+                    <input type="file" id="selfUpdateFile" hidden>
+                  </label>
+                  <button type="button" class="btn btn-primary btn-sm" id="btnSelfUpdate" disabled>上传并热更新</button>
+                </div>
+              </div>
+            </article>
           </div>
         </section>
       </main>
@@ -916,7 +940,7 @@
       <div class="modal-head">
         <div>
           <h3 id="bridgeModalTitle">编辑业务通道</h3>
-          <p class="sub-note">配置光纤入站 VLAN 与 LAN1 2.5G 出站映射</p>
+          <p class="sub-note">配置光纤入站 VLAN 与 LAN1~LAN4 出站映射</p>
         </div>
         <button type="button" class="modal-close" id="btnCloseBridgeModal" aria-label="关闭">×</button>
       </div>

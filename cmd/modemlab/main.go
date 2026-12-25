@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -18,7 +19,7 @@ import (
 	"modemlab/internal/server"
 )
 
-const appVersion = "0.1.0"
+const appVersion = "0.2.0"
 
 func autoDetectWebDir() string {
 	candidates := []string{"web"}
@@ -39,12 +40,18 @@ func autoDetectWebDir() string {
 
 func main() {
 	listenAddr := flag.String("listen", ":8080", "HTTP listen address")
+	showVersion := flag.Bool("version", false, "Print version and exit")
 	mockMode := flag.Bool("mock", runtime.GOOS != "linux", "Use simulated telemetry and in-memory config")
 	readOnly := flag.Bool("readonly", true, "Disable real system writes (dry-run only)")
 	noAuth := flag.Bool("no-auth", false, "Disable login authentication (debug only)")
 	authPass := flag.String("auth-pass", "", "Override root login password instead of reading /etc/shadow")
 	webDir := flag.String("web-dir", "", "Serve web assets directly from disk for live reload")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("Modemlab %s\n", appVersion)
+		return
+	}
 
 	resolvedWebDir := *webDir
 	if resolvedWebDir == "" && *mockMode {

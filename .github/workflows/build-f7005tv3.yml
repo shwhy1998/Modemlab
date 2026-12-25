@@ -315,6 +315,7 @@ jobs:
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/
           cp "$TARGET_DIR"/*f7005tv3*sysupgrade*.bin release_out/
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/test.itb
+          cp modemlab_bin/modemlab release_out/modemlab-linux-arm64
           cp modemlab_bin/mtd-env-tool-linux-arm64 release_out/
           cp modemlab_bin/flash-console-windows-amd64.exe release_out/
           cd release_out

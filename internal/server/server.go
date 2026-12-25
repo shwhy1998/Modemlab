@@ -44,20 +44,31 @@ type Server struct {
 	fwMaxBytes int64
 	fwRunner   func(string, ...string) (string, error)
 	fwState    firmwareState
+
+	suTargetPath   string
+	suStagePath    string
+	suMaxBytes     int64
+	suRunner       func(string, ...string) (string, error)
+	suRestartFn    func()
+	suRestartDelay time.Duration
 }
 
 func New(col *collector.Collector, store *config.Store, rb *apply.Manager, mock, readOnly bool) *Server {
 	return &Server{
-		col:         col,
-		store:       store,
-		rb:          rb,
-		mock:        mock,
-		readOnly:    readOnly,
-		sysRunner:   defaultFWRunner,
-		reloadDelay: defaultReloadDelay,
-		fwPath:      defaultFirmwarePath,
-		fwMaxBytes:  defaultMaxFirmwareBytes,
-		fwRunner:    defaultFWRunner,
+		col:            col,
+		store:          store,
+		rb:             rb,
+		mock:           mock,
+		readOnly:       readOnly,
+		sysRunner:      defaultFWRunner,
+		reloadDelay:    defaultReloadDelay,
+		fwPath:         defaultFirmwarePath,
+		fwMaxBytes:     defaultMaxFirmwareBytes,
+		fwRunner:       defaultFWRunner,
+		suTargetPath:   defaultSelfUpdateTargetPath,
+		suStagePath:    defaultSelfUpdateStagePath,
+		suMaxBytes:     defaultMaxSelfUpdateBytes,
+		suRestartDelay: defaultSelfUpdateRestartDelay,
 	}
 }
 
@@ -120,6 +131,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/system/reset", s.handleReset)
 	mux.HandleFunc("/api/v1/system/firmware/verify", s.handleFirmwareVerify)
 	mux.HandleFunc("/api/v1/system/firmware/upgrade", s.handleFirmwareUpgrade)
+	mux.HandleFunc("/api/v1/system/self-update", s.handleSelfUpdate)
 
 	if s.webDir != "" {
 		mux.Handle("/", http.FileServer(http.Dir(s.webDir)))
@@ -137,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) withBodyLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/system/firmware/verify" &&
+			r.URL.Path != "/api/v1/system/self-update" &&
 			(r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
 			r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 		}

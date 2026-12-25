@@ -378,12 +378,35 @@
     $("ppuVal").innerHTML = `${ppu.active_count} / ${ppu.pon_active_count}<span class="kpi-unit">槽位</span>`;
     $("ppuSubVal").textContent = `FDB 硬件 ${ppu.fdb_hw}/${ppu.fdb_cache} · 溢出 ${ppu.ovf}`;
 
-    // KPI 4: Live Throughput (use physical lan1 hardware MAC counters to capture PPU/D13U offloaded traffic)
-    const lanPort = ports.find((p) => p.role === "lan") || { name: "lan1", up: false, speed_mbps: 0, duplex: "", rx_mbps: 0, tx_mbps: 0 };
-    const downMbps = Number(lanPort.tx_mbps) || 0;
-    const upMbps = Number(lanPort.rx_mbps) || 0;
+    // KPI 4: Live Throughput (sum physical lan* hardware MAC counters to capture PPU/D13U offloaded traffic)
+    const LAN_PORT_OPTIONS = [
+      { id: "lan1", label: "LAN1", speed: "2.5G" },
+      { id: "lan2", label: "LAN2", speed: "1G" },
+      { id: "lan3", label: "LAN3", speed: "1G" },
+      { id: "lan4", label: "LAN4", speed: "1G" },
+    ];
+    const lanPorts = ports.filter((p) => p.role === "lan");
+    const lanByName = new Map(lanPorts.map((p) => [p.name, p]));
+    const displayLans = LAN_PORT_OPTIONS.map((opt) => lanByName.get(opt.id) || {
+      name: opt.id,
+      role: "lan",
+      up: false,
+      speed_mbps: 0,
+      duplex: "",
+      rx_mbps: 0,
+      tx_mbps: 0,
+    });
+    const upLans = displayLans.filter((p) => p.up);
+    const downMbps = lanPorts.reduce((sum, p) => sum + (Number(p.tx_mbps) || 0), 0);
+    const upMbps = lanPorts.reduce((sum, p) => sum + (Number(p.rx_mbps) || 0), 0);
     const totalMbps = downMbps + upMbps;
-    $("lanSpeedTag").textContent = lanPort.up ? `LAN1 ${fmtSpeed(lanPort.speed_mbps)}` : "LAN1 未连";
+    if (upLans.length === 1) {
+      $("lanSpeedTag").textContent = `${upLans[0].name.toUpperCase()} ${fmtSpeed(upLans[0].speed_mbps)}`;
+    } else if (upLans.length > 1) {
+      $("lanSpeedTag").textContent = `已连 ${upLans.length} 口`;
+    } else {
+      $("lanSpeedTag").textContent = "网口未连";
+    }
     $("rateVal").innerHTML = `${totalMbps.toFixed(1)}<span class="kpi-unit">Mbps</span>`;
     $("rateSubVal").textContent = `下行 ${downMbps.toFixed(1)} / 上行 ${upMbps.toFixed(1)} Mbps`;
 
@@ -400,32 +423,41 @@
         `).join("")
       : `<div class="muted">当前无活跃硬件卸载槽位</div>`;
 
-    // UniFi Physical Port Bay (PON + LAN1)
+    // UniFi Physical Port Bay (PON + LAN1~LAN4)
+    const ponMode = pon.mode || "10G-EPON";
+    const ponTitle = `PON 光口 · ${pon.online ? `${ponMode} · 在线` : "未注册"}`;
     $("portBay").innerHTML = `
-      <div class="phy-port is-pon ${pon.online ? "is-up" : ""}">
+      <div class="phy-port is-pon ${pon.online ? "is-up" : ""}" title="${esc(ponTitle)}">
         <div class="phy-jack">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
             <rect x="4" y="6" width="16" height="12" rx="2"/>
             <circle cx="12" cy="12" r="2.5"/>
           </svg>
         </div>
-        <div>
-          <div class="phy-name">PON 光口</div>
-          <div class="phy-meta mono">${pon.online ? `${esc(pon.mode || "10G-EPON")} · 在线` : "未注册"}</div>
+        <div class="phy-info">
+          <div class="phy-name">PON</div>
+          <div class="phy-meta mono">${pon.online ? esc(ponMode) : "未注册"}</div>
         </div>
       </div>
-      <div class="phy-port ${lanPort.up ? "is-up" : ""}">
-        <div class="phy-jack">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
-            <rect x="3" y="5" width="18" height="14" rx="2"/>
-            <path d="M7 15v-3m3.3 3v-3m3.4 3v-3m3.3 3v-3"/>
-          </svg>
-        </div>
-        <div>
-          <div class="phy-name">LAN1 网口</div>
-          <div class="phy-meta mono">${lanPort.up ? `${fmtSpeed(lanPort.speed_mbps)} ${esc(lanPort.duplex || "full")}` : "未插入网线"}</div>
-        </div>
-      </div>
+      ${displayLans.map((p, idx) => {
+        const opt = LAN_PORT_OPTIONS[idx];
+        const cap = opt.speed;
+        const speedTxt = fmtSpeed(p.speed_mbps);
+        const lanTitle = `${opt.label} · ${p.up ? `${speedTxt} ${p.duplex || "full"}` : `${cap} / 未连`}`;
+        return `
+        <div class="phy-port ${p.up ? "is-up" : ""}" title="${esc(lanTitle)}">
+          <div class="phy-jack">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3" y="5" width="18" height="14" rx="2"/>
+              <path d="M7 15v-3m3.3 3v-3m3.4 3v-3m3.3 3v-3"/>
+            </svg>
+          </div>
+          <div class="phy-info">
+            <div class="phy-name">${esc(opt.label)}</div>
+            <div class="phy-meta mono">${p.up ? esc(speedTxt) : `${esc(cap)} 未连`}</div>
+          </div>
+        </div>`;
+      }).join("")}
     `;
 
     // Logical bridges list below port bay
@@ -738,7 +770,30 @@
       taggedOut.length ? `VLAN ${fmtVidList(taggedOut)}` : "",
     ].filter(Boolean).join(" + ") || "暂无输出";
 
-    $("brLanPill").textContent = bridges.length && hwHitCount === bridges.length ? "全硬件直通" : "LAN1 2.5G";
+    const usedPorts = Array.from(new Set(bridges.flatMap((b) => (b.lan_ports || ["lan1"]).map((p) => p.toLowerCase())))).sort();
+    const usedPortsText = usedPorts.length ? usedPorts.map((p) => p.toUpperCase()).join("+") : "LAN1";
+    const fmtPortBadge = (p) => (p === "lan1" ? "LAN1 2.5G" : `${p.toUpperCase()} 1G`);
+
+    let topoOutLabel;
+    let topoOutName;
+    let topoOutSub;
+    if (usedPorts.length === 1) {
+      topoOutLabel = bridges.length > 1 ? "下联单口复用" : "下联出站网口";
+      topoOutName = fmtPortBadge(usedPorts[0]);
+      topoOutSub = bridges.length > 1 ? `${bridges.length} 条通道复用` : usedPorts[0].toUpperCase();
+    } else if (usedPorts.length > 1) {
+      topoOutLabel = "下联出站网口";
+      topoOutName = `${usedPorts.length} 口分流`;
+      topoOutSub = usedPorts.map(fmtPortBadge).join(" · ");
+    } else {
+      topoOutLabel = "下联出站网口";
+      topoOutName = "LAN1~LAN4";
+      topoOutSub = "待配置";
+    }
+
+    $("brLanPill").textContent = bridges.length && hwHitCount === bridges.length
+      ? "全硬件直通"
+      : (usedPorts.length === 1 ? fmtPortBadge(usedPorts[0]) : `已分配 ${usedPorts.length} 口`);
     $("brLanPill").className = bridges.length && hwHitCount === bridges.length ? "pill ok" : "pill";
     $("brLanTitle").textContent = lanOutText;
     $("brLanSub").textContent = bridges.length
@@ -747,7 +802,8 @@
 
     $("topoSummaryChips").innerHTML = `
       <span class="ddm-chip">活跃通道 <b>${bridges.length} 条</b></span>
-      <span class="ddm-chip">LAN1 输出 <b>${esc(lanOutText)}</b></span>
+      <span class="ddm-chip">出站网口 <b>${esc(usedPortsText)}</b></span>
+      <span class="ddm-chip">VLAN 规划 <b>${esc(lanOutText)}</b></span>
     `;
 
     const lanesHtml = bridges.length ? bridges.map((b) => {
@@ -779,9 +835,9 @@
       </div>
       <div class="topo-lanes">${lanesHtml}</div>
       <div class="topo-node">
-        <span class="topo-node-label">下联单口复用</span>
-        <span class="topo-node-name">LAN1 2.5G</span>
-        <span class="topo-node-sub mono">接主路由 WAN</span>
+        <span class="topo-node-label">${topoOutLabel}</span>
+        <span class="topo-node-name">${esc(topoOutName)}</span>
+        <span class="topo-node-sub mono">${esc(topoOutSub)}</span>
       </div>
     `;
   }
@@ -841,9 +897,60 @@
     updateBridgeCardsAndTopo();
   }
 
+  const MODAL_LAN_PORTS = [
+    { id: "lan1", label: "LAN1", speed: "2.5G" },
+    { id: "lan2", label: "LAN2", speed: "1G" },
+    { id: "lan3", label: "LAN3", speed: "1G" },
+    { id: "lan4", label: "LAN4", speed: "1G" },
+  ];
+
+  function bridgeLanEndpoints(br) {
+    const ports = Array.isArray(br && br.lan_ports) && br.lan_ports.length ? br.lan_ports : ["lan1"];
+    if (br && br.lan_mode === "vlan" && Number(br.lan_vlan) > 0) {
+      return ports.map((p) => ({ port: p, ep: `${p}.${Number(br.lan_vlan)}`, desc: `${p.toUpperCase()} VLAN ${Number(br.lan_vlan)}` }));
+    }
+    return ports.map((p) => ({ port: p, ep: p, desc: `${p.toUpperCase()}（无标签）` }));
+  }
+
+  function findLanConflicts(draft, excludeIdx) {
+    if (!currentBridgeCfg || !Array.isArray(currentBridgeCfg.bridges)) return [];
+    const draftEps = bridgeLanEndpoints(draft);
+    const ownerByEp = new Map();
+    currentBridgeCfg.bridges.forEach((other, idx) => {
+      if (idx === excludeIdx) return;
+      bridgeLanEndpoints(other).forEach((item) => {
+        if (!ownerByEp.has(item.ep)) ownerByEp.set(item.ep, other.name);
+      });
+    });
+    const conflicts = [];
+    draftEps.forEach((item) => {
+      if (ownerByEp.has(item.ep)) {
+        conflicts.push({ ...item, owner: ownerByEp.get(item.ep) });
+      }
+    });
+    return conflicts;
+  }
+
+  function findPonConflict(draft, excludeIdx) {
+    if (!currentBridgeCfg || !Array.isArray(currentBridgeCfg.bridges)) return null;
+    const ponEp = (br) => (br.pon_mode === "vlan" && Number(br.pon_vlan) > 0 ? `pon.${Number(br.pon_vlan)}` : "pon");
+    const target = ponEp(draft);
+    for (let i = 0; i < currentBridgeCfg.bridges.length; i++) {
+      if (i === excludeIdx) continue;
+      if (ponEp(currentBridgeCfg.bridges[i]) === target) {
+        return { ep: target, owner: currentBridgeCfg.bridges[i].name };
+      }
+    }
+    return null;
+  }
+
   function renderBridgeModalBody() {
     const b = editingDraft;
     if (!b) return;
+    if (!Array.isArray(b.lan_ports) || !b.lan_ports.length) b.lan_ports = ["lan1"];
+    const selectedPorts = new Set(b.lan_ports);
+    const lanConflicts = findLanConflicts(b, editingBridgeIdx);
+    const conflictPortSet = new Set(lanConflicts.map((c) => c.port));
     const kind = inferKind(b);
     const hasMcast = b.mcast_vlan > 0;
     const lockMgmtName = editingBridgeIdx >= 0 && currentBridgeCfg && currentBridgeCfg.bridges[editingBridgeIdx] && currentBridgeCfg.bridges[editingBridgeIdx].name === MGMT_BRIDGE;
@@ -897,7 +1004,14 @@
       </div>
 
       <div class="editor-step">
-        <div class="step-title">2. 网口出站（LAN1 2.5G）</div>
+        <div class="step-title">2. 网口出站（LAN1 2.5G + LAN2~LAN4 1G）</div>
+        <div class="port-chips" style="margin-bottom:9px;">
+          ${MODAL_LAN_PORTS.map((opt) => {
+            const on = selectedPorts.has(opt.id);
+            const bad = on && conflictPortSet.has(opt.id);
+            return `<button type="button" class="port-chip ${on ? "is-on" : ""} ${bad ? "is-conflict" : ""}" data-act="lan-port" data-val="${opt.id}">${opt.label}<span class="port-chip-meta mono">${opt.speed}</span></button>`;
+          }).join("")}
+        </div>
         <div class="step-row">
           <div class="seg-group">
             <button type="button" class="seg-btn ${b.lan_mode === "untagged" ? "is-on" : ""}" data-act="lan-mode" data-val="untagged">无标签输出</button>
@@ -910,6 +1024,9 @@
             </label>
           ` : ""}
         </div>
+        ${lanConflicts.length ? `
+          <div class="port-conflict-note">${lanConflicts.map((c) => `${esc(c.desc)} 已被 <strong class="mono">${esc(c.owner)}</strong> 占用`).join("；")}，请换选其他网口或使用不同 VLAN。</div>
+        ` : ""}
       </div>
 
       <div class="editor-step">
@@ -932,6 +1049,18 @@
         } else if (act === "pon-mode") {
           b.pon_mode = val;
           if (val === "untagged") b.pon_vlan = 0;
+        } else if (act === "lan-port") {
+          const cur = new Set(Array.isArray(b.lan_ports) ? b.lan_ports : []);
+          if (cur.has(val)) {
+            if (cur.size <= 1) {
+              showToast("至少保留一个出站网口");
+              return;
+            }
+            cur.delete(val);
+          } else {
+            cur.add(val);
+          }
+          b.lan_ports = MODAL_LAN_PORTS.map((o) => o.id).filter((id) => cur.has(id));
         } else if (act === "lan-mode") {
           b.lan_mode = val;
           if (val === "untagged") b.lan_vlan = 0;
@@ -957,7 +1086,29 @@
     const mcastInp = body.querySelector(".ed-mcast-vlan");
     if (mcastInp) mcastInp.addEventListener("input", () => { b.mcast_vlan = Number(mcastInp.value) || 0; });
     const lanVlanInp = body.querySelector(".ed-lan-vlan");
-    if (lanVlanInp) lanVlanInp.addEventListener("input", () => { b.lan_vlan = Number(lanVlanInp.value) || 0; });
+    if (lanVlanInp) {
+      lanVlanInp.addEventListener("input", () => {
+        b.lan_vlan = Number(lanVlanInp.value) || 0;
+        const nextConflicts = findLanConflicts(b, editingBridgeIdx);
+        const badPorts = new Set(nextConflicts.map((c) => c.port));
+        body.querySelectorAll("[data-act='lan-port']").forEach((btn) => {
+          btn.classList.toggle("is-conflict", selectedPorts.has(btn.dataset.val) && badPorts.has(btn.dataset.val));
+        });
+        const oldNote = body.querySelector(".port-conflict-note");
+        if (nextConflicts.length) {
+          const msg = `${nextConflicts.map((c) => `${esc(c.desc)} 已被 <strong class="mono">${esc(c.owner)}</strong> 占用`).join("；")}，请换选其他网口或使用不同 VLAN。`;
+          if (oldNote) oldNote.innerHTML = msg;
+          else {
+            const div = document.createElement("div");
+            div.className = "port-conflict-note";
+            div.innerHTML = msg;
+            lanVlanInp.closest(".editor-step").appendChild(div);
+          }
+        } else if (oldNote) {
+          oldNote.remove();
+        }
+      });
+    }
   }
 
   function openBridgeModal(idx, newObj) {
@@ -992,7 +1143,18 @@
       return;
     }
     if (!Array.isArray(editingDraft.lan_ports) || !editingDraft.lan_ports.length) {
-      editingDraft.lan_ports = ["lan1"];
+      showToast("至少保留一个出站网口");
+      return;
+    }
+    const ponConflict = findPonConflict(editingDraft, editingBridgeIdx);
+    if (ponConflict) {
+      showToast(`光口入站冲突：${ponConflict.ep} 已被 ${ponConflict.owner} 占用`);
+      return;
+    }
+    const lanConflicts = findLanConflicts(editingDraft, editingBridgeIdx);
+    if (lanConflicts.length) {
+      showToast(`网口冲突：${lanConflicts[0].desc} 已被 ${lanConflicts[0].owner} 占用`);
+      return;
     }
     if (editingBridgeIdx < 0) currentBridgeCfg.bridges.push(editingDraft);
     else currentBridgeCfg.bridges[editingBridgeIdx] = editingDraft;
@@ -2021,6 +2183,75 @@
         await api("/api/v1/auth/logout", { method: "POST" });
       } catch (_) {}
       showAuthModal("");
+    });
+  }
+
+  // Console single-binary hot update (no modem reboot)
+  const selfUpdateFile = $("selfUpdateFile");
+  const selfUpdateInfo = $("selfUpdateInfo");
+  const btnSelfUpdate = $("btnSelfUpdate");
+  if (selfUpdateFile && btnSelfUpdate) {
+    selfUpdateFile.addEventListener("change", () => {
+      const f = selfUpdateFile.files && selfUpdateFile.files[0];
+      if (!f) {
+        btnSelfUpdate.disabled = true;
+        if (selfUpdateInfo) selfUpdateInfo.textContent = "选择交叉编译或 CI 产出的 modemlab-linux-arm64（自动校验 ARM64 ELF 与版本试跑）";
+        return;
+      }
+      btnSelfUpdate.disabled = false;
+      if (selfUpdateInfo) selfUpdateInfo.textContent = `已选：${f.name}（${(f.size / (1024 * 1024)).toFixed(2)} MB）`;
+    });
+
+    btnSelfUpdate.addEventListener("click", async () => {
+      const f = selfUpdateFile.files && selfUpdateFile.files[0];
+      if (!f) return;
+      const origLabel = btnSelfUpdate.textContent;
+      btnSelfUpdate.disabled = true;
+      btnSelfUpdate.textContent = "上传校验中…";
+      try {
+        const fd = new FormData();
+        fd.append("binary", f);
+        const resp = await fetch("/api/v1/system/self-update", {
+          method: "POST",
+          body: fd,
+        });
+        let data = {};
+        try { data = await resp.json(); } catch (_) {}
+        if (!resp.ok) {
+          throw new Error(data.error || `热更新失败（HTTP ${resp.status}）`);
+        }
+        showToast(data.message || `热更新成功（${data.version || ""}）`);
+        if (selfUpdateInfo) selfUpdateInfo.textContent = data.message || `已更新：${data.version || ""}`;
+        if (data.restarting) {
+          btnSelfUpdate.textContent = "等待重启…";
+          setTimeout(() => {
+            const started = Date.now();
+            const timer = setInterval(async () => {
+              if (Date.now() - started > 20000) {
+                clearInterval(timer);
+                btnSelfUpdate.disabled = false;
+                btnSelfUpdate.textContent = origLabel;
+                showToast("面板重启超时，请手动刷新页面");
+                return;
+              }
+              try {
+                const ping = await fetch("/api/v1/auth/status", { cache: "no-store" });
+                if (ping.ok) {
+                  clearInterval(timer);
+                  location.reload();
+                }
+              } catch (_) {}
+            }, 800);
+          }, 900);
+        } else {
+          btnSelfUpdate.disabled = false;
+          btnSelfUpdate.textContent = origLabel;
+        }
+      } catch (err) {
+        showToast(err.message);
+        btnSelfUpdate.disabled = false;
+        btnSelfUpdate.textContent = origLabel;
+      }
     });
   }
 

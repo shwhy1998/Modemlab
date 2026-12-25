@@ -301,3 +301,73 @@ func TestGetBridgeIgnoresLocalOnlyPPUSlot(t *testing.T) {
 		t.Fatalf("expected both br-lan (%v) and br-iptv (%v) PPUHit=true for PON offload slots", byName["br-lan"].PPUHit, byName["br-iptv"].PPUHit)
 	}
 }
+
+func TestPlanBridgeMultiPortAndConflict(t *testing.T) {
+	st := NewStore(true)
+	baseMgmt := model.ManagementConfig{BridgeName: "br-lan", IPAddr: "192.168.1.1", Netmask: "255.255.255.0"}
+
+	// Pass 1: split untagged ports across bridges (br-lan on lan1+lan4, br-iptv on lan2).
+	if _, err := st.PlanBridge(model.BridgePageConfig{
+		Management: baseMgmt,
+		Bridges: []model.BridgeRule{
+			{Name: "br-lan", PONMode: "untagged", LANMode: "untagged", LANPorts: []string{"lan1", "lan4"}},
+			{Name: "br-iptv", PONMode: "vlan", PONVLAN: 85, McastVLAN: 51, LANMode: "untagged", LANPorts: []string{"lan2"}},
+		},
+	}); err != nil {
+		t.Fatalf("expected split untagged ports to pass, got: %v", err)
+	}
+
+	// Pass 2: single-wire mux on lan1 (untagged broadband + VLAN 85 IPTV).
+	if _, err := st.PlanBridge(model.BridgePageConfig{
+		Management: baseMgmt,
+		Bridges: []model.BridgeRule{
+			{Name: "br-lan", PONMode: "untagged", LANMode: "untagged", LANPorts: []string{"lan1"}},
+			{Name: "br-iptv", PONMode: "vlan", PONVLAN: 85, McastVLAN: 51, LANMode: "vlan", LANVLAN: 85, LANPorts: []string{"lan1"}},
+		},
+	}); err != nil {
+		t.Fatalf("expected single-wire mux to pass, got: %v", err)
+	}
+
+	// Fail 1: two bridges claiming untagged lan1.
+	if _, err := st.PlanBridge(model.BridgePageConfig{
+		Management: baseMgmt,
+		Bridges: []model.BridgeRule{
+			{Name: "br-lan", PONMode: "untagged", LANMode: "untagged", LANPorts: []string{"lan1"}},
+			{Name: "br-iptv", PONMode: "vlan", PONVLAN: 85, LANMode: "untagged", LANPorts: []string{"lan1"}},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "网口冲突") {
+		t.Fatalf("expected LAN untagged conflict error, got: %v", err)
+	}
+
+	// Fail 2: two bridges claiming lan1.85.
+	if _, err := st.PlanBridge(model.BridgePageConfig{
+		Management: baseMgmt,
+		Bridges: []model.BridgeRule{
+			{Name: "br-lan", PONMode: "vlan", PONVLAN: 41, LANMode: "vlan", LANVLAN: 85, LANPorts: []string{"lan1"}},
+			{Name: "br-iptv", PONMode: "vlan", PONVLAN: 85, LANMode: "vlan", LANVLAN: 85, LANPorts: []string{"lan1"}},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "网口冲突") {
+		t.Fatalf("expected LAN VLAN conflict error, got: %v", err)
+	}
+
+	// Fail 3: duplicate port within the same bridge.
+	if _, err := st.PlanBridge(model.BridgePageConfig{
+		Management: baseMgmt,
+		Bridges: []model.BridgeRule{
+			{Name: "br-lan", PONMode: "untagged", LANMode: "untagged", LANPorts: []string{"lan1", "lan1"}},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "重复网口") {
+		t.Fatalf("expected duplicate port error, got: %v", err)
+	}
+
+	// Fail 4: two bridges claiming untagged pon.
+	if _, err := st.PlanBridge(model.BridgePageConfig{
+		Management: baseMgmt,
+		Bridges: []model.BridgeRule{
+			{Name: "br-lan", PONMode: "untagged", LANMode: "untagged", LANPorts: []string{"lan1"}},
+			{Name: "br-iptv", PONMode: "untagged", LANMode: "untagged", LANPorts: []string{"lan2"}},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "光口入站冲突") {
+		t.Fatalf("expected PON inbound conflict error, got: %v", err)
+	}
+}
