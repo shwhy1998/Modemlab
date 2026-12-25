@@ -772,11 +772,28 @@
 
     const usedPorts = Array.from(new Set(bridges.flatMap((b) => (b.lan_ports || ["lan1"]).map((p) => p.toLowerCase())))).sort();
     const usedPortsText = usedPorts.length ? usedPorts.map((p) => p.toUpperCase()).join("+") : "LAN1";
-    const isSingleLan1 = usedPorts.length === 1 && usedPorts[0] === "lan1";
+    const fmtPortBadge = (p) => (p === "lan1" ? "LAN1 2.5G" : `${p.toUpperCase()} 1G`);
+
+    let topoOutLabel;
+    let topoOutName;
+    let topoOutSub;
+    if (usedPorts.length === 1) {
+      topoOutLabel = bridges.length > 1 ? "下联单口复用" : "下联出站网口";
+      topoOutName = fmtPortBadge(usedPorts[0]);
+      topoOutSub = bridges.length > 1 ? `${bridges.length} 条通道复用` : usedPorts[0].toUpperCase();
+    } else if (usedPorts.length > 1) {
+      topoOutLabel = "下联出站网口";
+      topoOutName = `${usedPorts.length} 口分流`;
+      topoOutSub = usedPorts.map(fmtPortBadge).join(" · ");
+    } else {
+      topoOutLabel = "下联出站网口";
+      topoOutName = "LAN1~LAN4";
+      topoOutSub = "待配置";
+    }
 
     $("brLanPill").textContent = bridges.length && hwHitCount === bridges.length
       ? "全硬件直通"
-      : (isSingleLan1 ? "LAN1 2.5G" : `已分配 ${usedPorts.length} 口`);
+      : (usedPorts.length === 1 ? fmtPortBadge(usedPorts[0]) : `已分配 ${usedPorts.length} 口`);
     $("brLanPill").className = bridges.length && hwHitCount === bridges.length ? "pill ok" : "pill";
     $("brLanTitle").textContent = lanOutText;
     $("brLanSub").textContent = bridges.length
@@ -818,9 +835,9 @@
       </div>
       <div class="topo-lanes">${lanesHtml}</div>
       <div class="topo-node">
-        <span class="topo-node-label">${isSingleLan1 ? "下联单口复用" : "下联分口出站"}</span>
-        <span class="topo-node-name">${isSingleLan1 ? "LAN1 2.5G" : "LAN1~LAN4 分口"}</span>
-        <span class="topo-node-sub mono">${esc(usedPortsText)}</span>
+        <span class="topo-node-label">${topoOutLabel}</span>
+        <span class="topo-node-name">${esc(topoOutName)}</span>
+        <span class="topo-node-sub mono">${esc(topoOutSub)}</span>
       </div>
     `;
   }
