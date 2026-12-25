@@ -19,6 +19,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      CCACHE_MAXSIZE: 4G
 
     steps:
       - name: Checkout Modemlab
@@ -81,20 +86,16 @@ jobs:
           echo "UPSTREAM_BRANCH=$UPSTREAM_BRANCH" >> "$GITHUB_ENV"
           echo "Upstream: $UPSTREAM_BRANCH @ $SHORT_SHA ($COMMIT_DATE) - $COMMIT_MSG"
 
-      - name: Restore build cache (dl + toolchain + ccache)
+      - name: Restore ccache and dl cache
         uses: actions/cache@v4
         with:
           path: |
+            zwrt/.ccache
             zwrt/dl
-            zwrt/staging_dir/host
-            zwrt/staging_dir/hostpkg
-            zwrt/staging_dir/toolchain-*
-            zwrt/build_dir/host
-            zwrt/build_dir/toolchain-*
-            ~/.ccache
-          key: zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-${{ env.SHORT_SHA }}
+          key: zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-${{ github.run_id }}
           restore-keys: |
             zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-
+            zwrt-f7005tv3-
 
       - name: Update and install feeds
         working-directory: zwrt
@@ -226,7 +227,9 @@ jobs:
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y
+          CONFIG_DEVEL=y
           CONFIG_CCACHE=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_PACKAGE_dropbear=y
           CONFIG_PACKAGE_nftables-json=y
           CONFIG_PACKAGE_kmod-nft-core=y
@@ -271,6 +274,7 @@ jobs:
 
           echo "Checking required pure-bridge packages..."
           for req in \
+            CONFIG_CCACHE=y \
             CONFIG_PACKAGE_dropbear=y \
             CONFIG_PACKAGE_nftables-json=y \
             CONFIG_PACKAGE_kmod-nft-core=y \
@@ -296,7 +300,10 @@ jobs:
         working-directory: zwrt
         run: |
           echo "CPU cores: $(nproc)"
+          CCACHE_DIR="$PWD/.ccache" ccache -z || true
           make -j$(nproc) || make -j1 V=s
+          echo "===== ccache stats ====="
+          CCACHE_DIR="$PWD/.ccache" ccache -s || true
 
       - name: Stage release files
         run: |
