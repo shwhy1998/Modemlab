@@ -1,0 +1,962 @@
+package config
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"modemlab/internal/model"
+)
+
+// CmdRunner executes an external command via argument array (never sh -c).
+type CmdRunner func(name string, args ...string) (string, error)
+
+type Store struct {
+	mock bool
+
+	run                CmdRunner
+	iptvInitPath       string
+	sysfsDir           string
+	authKeysPath       string
+	sysupgradeConfPath string
+
+	mu         sync.RWMutex
+	mockPON    model.PONConfig
+	mockBridge model.BridgePageConfig
+	mockNTP    model.NTPConfig
+	mockSSH    model.SSHConfig
+}
+
+func NewStore(mock bool) *Store {
+	return &Store{
+		mock:         mock,
+		run:          defaultCmdRunner,
+		iptvInitPath:       "/etc/init.d/iptv-mcast-iso",
+		sysfsDir:           "/sys/module/npu_pon/parameters",
+		authKeysPath:       "/etc/dropbear/authorized_keys",
+		sysupgradeConfPath: "/etc/sysupgrade.conf",
+		mockPON: model.PONConfig{
+			Mode:         "10gepon_asym",
+			OperatorID:   "CTC",
+			OAMOperator:  "ctc",
+			LOID:         "0000000000",
+			SerialNumber: "AABBCCDDEEFF",
+			PONMAC:       "00:11:22:33:44:55",
+		},
+		mockBridge: model.BridgePageConfig{
+			Bridges: []model.BridgeRule{
+				{
+					Name:         "br-lan",
+					Kind:         "broadband",
+					Enabled:      true,
+					PONMode:      "untagged",
+					LANPorts:     []string{"lan1"},
+					LANMode:      "untagged",
+					IGMPSnooping: false,
+				},
+				{
+					Name:         "br-iptv",
+					Kind:         "iptv",
+					Enabled:      true,
+					PONMode:      "vlan",
+					PONVLAN:      85,
+					McastVLAN:    51,
+					LANPorts:     []string{"lan1"},
+					LANMode:      "vlan",
+					LANVLAN:      85,
+					IGMPSnooping: false,
+				},
+			},
+			Offload: model.OffloadConfig{
+				EPONUntagged: true,
+				GPONUntagged: false,
+			},
+			Management: model.ManagementConfig{
+				BridgeName: "br-lan",
+				IPAddr:     "192.168.1.1",
+				Netmask:    "255.255.255.0",
+			},
+		},
+		mockNTP: model.NTPConfig{
+			Enabled: true,
+			Servers: []string{"192.168.1.2"},
+		},
+		mockSSH: model.SSHConfig{
+			Enabled:          true,
+			Port:             22,
+			PasswordAuth:     true,
+			RootPasswordAuth: true,
+			Interface:        "lan",
+			AuthorizedKeys:   []string{},
+		},
+	}
+}
+
+func (s *Store) GetPON() model.PONConfig {
+	if s.mock {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return s.mockPON
+	}
+	return model.PONConfig{
+		Mode:         uciGet("pon.main.mode", "10gepon_asym"),
+		OperatorID:   uciGet("pon.main.operator_id", "CTC"),
+		OAMOperator:  uciGet("pon.main.oam_operator", "ctc"),
+		LOID:         uciGet("pon.main.loid", ""),
+		LOIDPassword: uciGet("pon.main.loid_password", ""),
+		SerialNumber: uciGet("pon.main.serial_number", ""),
+		PLOAMPass:    uciGet("pon.main.ploam_password", ""),
+		PONMAC:       readRealPONMAC(),
+	}
+}
+
+func readRealPONMAC() string {
+	if out, err := runUCI("show", "network"); err == nil {
+		if _, mac := parsePONDeviceFromNetworkUCI(out); mac != "" {
+			return mac
+		}
+	}
+	if raw, err := os.ReadFile("/sys/class/net/pon/address"); err == nil {
+		return strings.TrimSpace(string(raw))
+	}
+	return ""
+}
+
+func parsePONDeviceFromNetworkUCI(out string) (section, mac string) {
+	type devInfo struct {
+		name   string
+		mac    string
+		isType bool
+	}
+	devs := make(map[string]*devInfo)
+	var order []string
+	ensure := func(sec string) *devInfo {
+		d, ok := devs[sec]
+		if !ok {
+			d = &devInfo{}
+			devs[sec] = d
+			order = append(order, sec)
+		}
+		return d
+	}
+	lines := strings.Split(out, "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		eq := strings.IndexByte(line, '=')
+		if eq < 0 {
+			continue
+		}
+		parts := strings.Split(line[:eq], ".")
+		rhs := strings.Trim(line[eq+1:], "'\"")
+		if len(parts) == 2 && parts[0] == "network" && rhs == "device" {
+			ensure(parts[1]).isType = true
+		}
+	}
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		eq := strings.IndexByte(line, '=')
+		if eq < 0 {
+			continue
+		}
+		parts := strings.Split(line[:eq], ".")
+		rhs := strings.Trim(line[eq+1:], "'\"")
+		if len(parts) < 3 || parts[0] != "network" {
+			continue
+		}
+		d, ok := devs[parts[1]]
+		if !ok {
+			continue
+		}
+		switch parts[2] {
+		case "name":
+			d.name = rhs
+		case "macaddr":
+			d.mac = rhs
+		}
+	}
+	for _, sec := range order {
+		d := devs[sec]
+		if d.name == "pon" {
+			return sec, d.mac
+		}
+	}
+	return "", ""
+}
+
+func (s *Store) GetBridge(ppu model.PPUStatus) model.BridgePageConfig {
+	var cfg model.BridgePageConfig
+	if s.mock {
+		s.mu.RLock()
+		cfg = s.mockBridge
+		cfg.Bridges = append([]model.BridgeRule(nil), s.mockBridge.Bridges...)
+		s.mu.RUnlock()
+	} else {
+		cfg = s.readRealBridge()
+	}
+
+	slotByBr := make(map[string]model.PPUSlot, len(ppu.Slots))
+	for _, sl := range ppu.Slots {
+		slotByBr[sl.Bridge] = sl
+	}
+	for i := range cfg.Bridges {
+		if sl, ok := slotByBr[cfg.Bridges[i].Name]; ok {
+			cfg.Bridges[i].PPUHit = true
+			cfg.Bridges[i].PPUSlot = fmt.Sprintf("slot[%d] %s", sl.Index, sl.Mode)
+		}
+	}
+	return cfg
+}
+
+func (s *Store) readRealBridge() model.BridgePageConfig {
+	eponUntagged := readBoolParam("/sys/module/npu_pon/parameters/l2br_epon_untagged")
+	gponUntagged := readBoolParam("/sys/module/npu_pon/parameters/l2br_gpon_untagged")
+	mgmt := model.ManagementConfig{
+		BridgeName: uciGet("network.lan.device", "br-lan"),
+		IPAddr:     uciGet("network.lan.ipaddr", "192.168.1.1"),
+		Netmask:    uciGet("network.lan.netmask", "255.255.255.0"),
+		Gateway:    uciGet("network.lan.gateway", ""),
+	}
+	out, err := runUCI("show", "network")
+	if err != nil {
+		return model.BridgePageConfig{
+			Offload: model.OffloadConfig{
+				EPONUntagged: eponUntagged,
+				GPONUntagged: gponUntagged,
+			},
+			Management: mgmt,
+		}
+	}
+	return parseRealBridgeUCI(out, eponUntagged, gponUntagged, mgmt)
+}
+
+func parseRealBridgeUCI(out string, eponUntagged, gponUntagged bool, mgmt model.ManagementConfig) model.BridgePageConfig {
+	cfg := model.BridgePageConfig{
+		Offload: model.OffloadConfig{
+			EPONUntagged: eponUntagged,
+			GPONUntagged: gponUntagged,
+		},
+		Management: mgmt,
+	}
+
+	type rawDev struct {
+		name         string
+		devType      string
+		ports        []string
+		igmpSnooping bool
+	}
+	devs := make(map[string]*rawDev)
+	var order []string
+	ensureDev := func(sec string) *rawDev {
+		d, ok := devs[sec]
+		if !ok {
+			d = &rawDev{}
+			devs[sec] = d
+			order = append(order, sec)
+		}
+		return d
+	}
+
+	lines := strings.Split(out, "\n")
+	// Pass 1: discover all UCI device sections (both anonymous @device[N] and named sections like iptv_br).
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		eq := strings.IndexByte(line, '=')
+		if eq < 0 {
+			continue
+		}
+		lhs := line[:eq]
+		rhs := strings.Trim(line[eq+1:], "'\"")
+		parts := strings.Split(lhs, ".")
+		if len(parts) == 2 && parts[0] == "network" && rhs == "device" {
+			ensureDev(parts[1])
+		}
+	}
+
+	// Pass 2: populate attributes for discovered device sections (and legacy @device[N] snippets).
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		eq := strings.IndexByte(line, '=')
+		if eq < 0 {
+			continue
+		}
+		lhs := line[:eq]
+		rhs := strings.Trim(line[eq+1:], "'\"")
+		parts := strings.Split(lhs, ".")
+		if len(parts) < 3 || parts[0] != "network" {
+			continue
+		}
+		sec := parts[1]
+		opt := parts[2]
+		d, ok := devs[sec]
+		if !ok {
+			if strings.HasPrefix(sec, "@device[") {
+				d = ensureDev(sec)
+			} else {
+				continue
+			}
+		}
+		switch opt {
+		case "name":
+			d.name = rhs
+		case "type":
+			d.devType = rhs
+		case "ports":
+			for _, p := range strings.Fields(strings.ReplaceAll(rhs, "'", " ")) {
+				p = strings.TrimSpace(p)
+				if p != "" {
+					d.ports = append(d.ports, p)
+				}
+			}
+		case "igmp_snooping":
+			d.igmpSnooping = rhs == "1"
+		}
+	}
+
+	for _, sec := range order {
+		d := devs[sec]
+		if d.name == "" || (d.devType != "bridge" && !strings.HasPrefix(d.name, "br-")) {
+			continue
+		}
+		rule := model.BridgeRule{
+			Name:         d.name,
+			Enabled:      true,
+			PONMode:      "untagged",
+			LANMode:      "untagged",
+			IGMPSnooping: d.igmpSnooping,
+		}
+		var ponVLANs []int
+		for _, p := range d.ports {
+			switch {
+			case p == "pon":
+				rule.PONMode = "untagged"
+			case strings.HasPrefix(p, "pon."):
+				if vid, err := strconv.Atoi(strings.TrimPrefix(p, "pon.")); err == nil {
+					ponVLANs = append(ponVLANs, vid)
+				}
+			case strings.HasPrefix(p, "lan"):
+				if idx := strings.IndexByte(p, '.'); idx > 0 {
+					rule.LANPorts = append(rule.LANPorts, p[:idx])
+					rule.LANMode = "vlan"
+					if vid, err := strconv.Atoi(p[idx+1:]); err == nil {
+						rule.LANVLAN = vid
+					}
+				} else {
+					rule.LANPorts = append(rule.LANPorts, p)
+				}
+			}
+		}
+		if len(ponVLANs) == 1 {
+			rule.PONMode = "vlan"
+			rule.PONVLAN = ponVLANs[0]
+		} else if len(ponVLANs) >= 2 {
+			rule.PONMode = "vlan"
+			// Match LAN VLAN as primary unicast VLAN when present; other is multicast VLAN.
+			if rule.LANVLAN > 0 {
+				rule.PONVLAN = rule.LANVLAN
+				for _, v := range ponVLANs {
+					if v != rule.LANVLAN {
+						rule.McastVLAN = v
+						break
+					}
+				}
+			} else {
+				rule.PONVLAN = ponVLANs[0]
+				rule.McastVLAN = ponVLANs[1]
+			}
+		}
+		cfg.Bridges = append(cfg.Bridges, rule)
+	}
+	return cfg
+}
+
+var (
+	validPONModes = map[string]bool{
+		"10gepon_asym": true,
+		"xgpon":        true,
+		"epon":         true,
+		"gpon":         true,
+	}
+	validIfNameRe    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,15}$`)
+	validNTPServerRe = regexp.MustCompile(`^[a-zA-Z0-9._:-]+$`)
+)
+
+func hasUnsafeChars(s string) bool {
+	for _, r := range s {
+		if r == '\'' || r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidVLAN(vid int) bool {
+	return vid >= 1 && vid <= 4094
+}
+
+func isValidIPv4(s string) bool {
+	ip := net.ParseIP(strings.TrimSpace(s))
+	return ip != nil && ip.To4() != nil
+}
+
+func isValidIPv4Netmask(s string) bool {
+	ip := net.ParseIP(strings.TrimSpace(s))
+	if ip == nil {
+		return false
+	}
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	mask := net.IPv4Mask(ip4[0], ip4[1], ip4[2], ip4[3])
+	ones, bits := mask.Size()
+	return bits == 32 && ones >= 1 && ones <= 32
+}
+
+func (s *Store) PlanPON(cfg model.PONConfig) ([]string, error) {
+	if !validPONModes[cfg.Mode] {
+		return nil, fmt.Errorf("不支持的 PON 制式：%q（F7005TV3 仅支持 10gepon_asym / xgpon / epon / gpon）", cfg.Mode)
+	}
+	for name, val := range map[string]string{
+		"operator_id":    cfg.OperatorID,
+		"oam_operator":   cfg.OAMOperator,
+		"loid":           cfg.LOID,
+		"loid_password":  cfg.LOIDPassword,
+		"serial_number":  cfg.SerialNumber,
+		"ploam_password": cfg.PLOAMPass,
+		"pon_mac":        cfg.PONMAC,
+	} {
+		if hasUnsafeChars(val) {
+			return nil, fmt.Errorf("字段 %s 包含非法单引号或控制字符", name)
+		}
+	}
+	if cfg.PONMAC != "" {
+		hw, err := net.ParseMAC(cfg.PONMAC)
+		if err != nil || len(hw) != 6 {
+			return nil, fmt.Errorf("PON MAC 地址格式非法：%q", cfg.PONMAC)
+		}
+	}
+
+	steps := []string{
+		fmt.Sprintf("uci set pon.main.mode='%s'", cfg.Mode),
+		fmt.Sprintf("uci set pon.main.operator_id='%s'", cfg.OperatorID),
+		fmt.Sprintf("uci set pon.main.oam_operator='%s'", cfg.OAMOperator),
+	}
+	if cfg.LOID != "" {
+		steps = append(steps, fmt.Sprintf("uci set pon.main.loid='%s'", cfg.LOID))
+	}
+	if cfg.LOIDPassword != "" {
+		steps = append(steps, "uci set pon.main.loid_password='***'")
+	}
+	if cfg.SerialNumber != "" {
+		steps = append(steps, fmt.Sprintf("uci set pon.main.serial_number='%s'", cfg.SerialNumber))
+	}
+	if cfg.PLOAMPass != "" && (cfg.Mode == "gpon" || cfg.Mode == "xgpon") {
+		steps = append(steps, "uci set pon.main.ploam_password='***'")
+	}
+	if cfg.PONMAC != "" {
+		ponSec := "pon_dev"
+		if !s.mock {
+			if out, err := runUCI("show", "network"); err == nil {
+				if sec, _ := parsePONDeviceFromNetworkUCI(out); sec != "" {
+					ponSec = sec
+				}
+			}
+		}
+		steps = append(steps,
+			fmt.Sprintf("uci set network.%s.macaddr='%s'", ponSec, cfg.PONMAC),
+			"uci commit network",
+		)
+	}
+	steps = append(steps, "uci commit pon", "/etc/init.d/zte-pond restart")
+	return steps, nil
+}
+
+func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
+	if len(cfg.Bridges) == 0 {
+		return nil, fmt.Errorf("至少需要保留一条网桥规则")
+	}
+	if !isValidIPv4(cfg.Management.IPAddr) {
+		return nil, fmt.Errorf("管理 IP 格式非法：%q", cfg.Management.IPAddr)
+	}
+	if !isValidIPv4Netmask(cfg.Management.Netmask) {
+		return nil, fmt.Errorf("管理子网掩码格式非法：%q", cfg.Management.Netmask)
+	}
+	if cfg.Management.Gateway != "" && !isValidIPv4(cfg.Management.Gateway) {
+		return nil, fmt.Errorf("管理网关 IP 格式非法：%q", cfg.Management.Gateway)
+	}
+
+	var steps []string
+	seenBridges := make(map[string]bool, len(cfg.Bridges))
+	for _, b := range cfg.Bridges {
+		if b.Name == "" || !strings.HasPrefix(b.Name, "br-") || !validIfNameRe.MatchString(b.Name) {
+			return nil, fmt.Errorf("网桥名称非法（须以 br- 开头且仅含字母数字下划线连字符）：%q", b.Name)
+		}
+		if seenBridges[b.Name] {
+			return nil, fmt.Errorf("网桥名称重复：%q", b.Name)
+		}
+		seenBridges[b.Name] = true
+
+		if len(b.LANPorts) == 0 {
+			return nil, fmt.Errorf("网桥 %s 至少选择一个 LAN 口", b.Name)
+		}
+		for _, lp := range b.LANPorts {
+			if !validIfNameRe.MatchString(lp) {
+				return nil, fmt.Errorf("网桥 %s 包含非法 LAN 端口名：%q", b.Name, lp)
+			}
+		}
+
+		var members []string
+		switch b.PONMode {
+		case "vlan":
+			if !isValidVLAN(b.PONVLAN) {
+				return nil, fmt.Errorf("网桥 %s 的光纤 VLAN 必须在 1..4094 范围内", b.Name)
+			}
+			members = append(members, fmt.Sprintf("pon.%d", b.PONVLAN))
+		case "untagged", "":
+			if b.PONVLAN != 0 && !isValidVLAN(b.PONVLAN) {
+				return nil, fmt.Errorf("网桥 %s 的光纤 VLAN 超出有效范围：%d", b.Name, b.PONVLAN)
+			}
+			members = append(members, "pon")
+		default:
+			return nil, fmt.Errorf("网桥 %s 的 PON 模式非法：%q", b.Name, b.PONMode)
+		}
+
+		if b.McastVLAN != 0 {
+			if !isValidVLAN(b.McastVLAN) {
+				return nil, fmt.Errorf("网桥 %s 的组播 VLAN 必须在 1..4094 范围内", b.Name)
+			}
+			members = append(members, fmt.Sprintf("pon.%d", b.McastVLAN))
+		}
+
+		switch b.LANMode {
+		case "vlan":
+			if !isValidVLAN(b.LANVLAN) {
+				return nil, fmt.Errorf("网桥 %s 的网口 VLAN 必须在 1..4094 范围内", b.Name)
+			}
+			for _, lp := range b.LANPorts {
+				members = append(members, fmt.Sprintf("%s.%d", lp, b.LANVLAN))
+			}
+		case "untagged", "":
+			if b.LANVLAN != 0 && !isValidVLAN(b.LANVLAN) {
+				return nil, fmt.Errorf("网桥 %s 的网口 VLAN 超出有效范围：%d", b.Name, b.LANVLAN)
+			}
+			members = append(members, b.LANPorts...)
+		default:
+			return nil, fmt.Errorf("网桥 %s 的 LAN 模式非法：%q", b.Name, b.LANMode)
+		}
+
+		steps = append(steps, fmt.Sprintf("配置网桥 %s: ports=[%s] igmp_snooping=%v", b.Name, strings.Join(members, ", "), b.IGMPSnooping))
+		if b.McastVLAN > 0 && b.PONVLAN > 0 {
+			steps = append(steps, fmt.Sprintf("组播隔离 %s: pon.%d(learning=0,unicast_flood=0) + nft drop pon.%d<->pon.%d", b.Name, b.McastVLAN, b.McastVLAN, b.PONVLAN))
+		}
+	}
+
+	if cfg.Management.BridgeName == "" || !seenBridges[cfg.Management.BridgeName] {
+		return nil, fmt.Errorf("管理网桥 %q 必须存在于当前网桥列表中", cfg.Management.BridgeName)
+	}
+
+	eponFlag := "N"
+	if cfg.Offload.EPONUntagged {
+		eponFlag = "Y"
+	}
+	gponFlag := "N"
+	if cfg.Offload.GPONUntagged {
+		gponFlag = "Y"
+	}
+	steps = append(steps,
+		fmt.Sprintf("echo %s > /sys/module/npu_pon/parameters/l2br_epon_untagged", eponFlag),
+		fmt.Sprintf("echo %s > /sys/module/npu_pon/parameters/l2br_gpon_untagged", gponFlag),
+	)
+	steps = append(steps,
+		fmt.Sprintf("管理入口: %s %s/%s", cfg.Management.BridgeName, cfg.Management.IPAddr, cfg.Management.Netmask),
+		"写入快照并启动 60 秒防断联回滚计时器",
+	)
+	return steps, nil
+}
+
+func (s *Store) GetNTP() model.NTPConfig {
+	if s.mock {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return model.NTPConfig{
+			Enabled: s.mockNTP.Enabled,
+			Servers: append([]string(nil), s.mockNTP.Servers...),
+		}
+	}
+	enabled := uciGet("system.ntp.enabled", "1") != "0"
+	rawServers := uciGet("system.ntp.server", "")
+	var servers []string
+	for _, srv := range strings.Fields(rawServers) {
+		srv = strings.Trim(srv, "'\"")
+		if srv != "" {
+			servers = append(servers, srv)
+		}
+	}
+	return model.NTPConfig{
+		Enabled: enabled,
+		Servers: servers,
+	}
+}
+
+func (s *Store) PlanNTP(cfg model.NTPConfig) ([]string, error) {
+	var cleaned []string
+	for _, srv := range cfg.Servers {
+		srv = strings.TrimSpace(srv)
+		if srv == "" {
+			continue
+		}
+		if hasUnsafeChars(srv) || !validNTPServerRe.MatchString(srv) {
+			return nil, fmt.Errorf("NTP 服务器地址包含非法字符：%q", srv)
+		}
+		cleaned = append(cleaned, srv)
+	}
+	if cfg.Enabled && len(cleaned) == 0 {
+		return nil, fmt.Errorf("启用 NTP 时至少需要填写一个有效的服务器地址")
+	}
+	if !cfg.Enabled {
+		return []string{
+			"uci set system.ntp.enabled='0'",
+			"uci commit system",
+			"/etc/init.d/sysntpd restart",
+		}, nil
+	}
+	steps := []string{
+		"uci set system.ntp.enabled='1'",
+		"uci delete system.ntp.server 2>/dev/null || true",
+	}
+	for _, srv := range cleaned {
+		steps = append(steps, fmt.Sprintf("uci add_list system.ntp.server='%s'", srv))
+	}
+	steps = append(steps, "uci commit system", "/etc/init.d/sysntpd restart")
+	return steps, nil
+}
+
+func (s *Store) SaveMockPON(cfg model.PONConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cfg.LOIDPassword == "" {
+		cfg.LOIDPassword = s.mockPON.LOIDPassword
+	}
+	if cfg.PLOAMPass == "" {
+		cfg.PLOAMPass = s.mockPON.PLOAMPass
+	}
+	s.mockPON = cfg
+}
+
+func (s *Store) SaveMockBridge(cfg model.BridgePageConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mockBridge = cfg
+}
+
+func (s *Store) SaveMockNTP(cfg model.NTPConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mockNTP = model.NTPConfig{
+		Enabled: cfg.Enabled,
+		Servers: append([]string(nil), cfg.Servers...),
+	}
+}
+
+var validSSHKeyPrefixes = []string{
+	"ssh-ed25519 ",
+	"ssh-rsa ",
+	"ecdsa-sha2-nistp256 ",
+	"ecdsa-sha2-nistp384 ",
+	"ecdsa-sha2-nistp521 ",
+	"sk-ssh-ed25519@openssh.com ",
+}
+
+// SetAuthKeysPath overrides the authorized_keys file path (for unit testing).
+func (s *Store) SetAuthKeysPath(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if path != "" {
+		s.authKeysPath = path
+	}
+}
+
+func (s *Store) getAuthKeysPath() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.authKeysPath == "" {
+		return "/etc/dropbear/authorized_keys"
+	}
+	return s.authKeysPath
+}
+
+// SetSysupgradeConfPath overrides /etc/sysupgrade.conf (for unit testing).
+func (s *Store) SetSysupgradeConfPath(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if path != "" {
+		s.sysupgradeConfPath = path
+	}
+}
+
+func (s *Store) getSysupgradeConfPath() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.sysupgradeConfPath == "" {
+		return "/etc/sysupgrade.conf"
+	}
+	return s.sysupgradeConfPath
+}
+
+func (s *Store) SaveMockSSH(cfg model.SSHConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := make([]string, len(cfg.AuthorizedKeys))
+	copy(keys, cfg.AuthorizedKeys)
+	s.mockSSH = model.SSHConfig{
+		Enabled:          cfg.Enabled,
+		Port:             cfg.Port,
+		PasswordAuth:     cfg.PasswordAuth,
+		RootPasswordAuth: cfg.RootPasswordAuth,
+		Interface:        cfg.Interface,
+		AuthorizedKeys:   keys,
+	}
+}
+
+// ParseDropbearUCI parses `uci show dropbear` output, preferring dropbear.main and falling back to @dropbear[0].
+func ParseDropbearUCI(raw string) (string, model.SSHConfig) {
+	cfg := model.SSHConfig{
+		Enabled:          true,
+		Port:             22,
+		PasswordAuth:     true,
+		RootPasswordAuth: true,
+		Interface:        "lan",
+		AuthorizedKeys:   []string{},
+	}
+	sections := make(map[string]map[string]string)
+	var order []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		eq := strings.IndexByte(line, '=')
+		if eq < 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:eq])
+		val := strings.Trim(strings.TrimSpace(line[eq+1:]), "'\"")
+		parts := strings.Split(key, ".")
+		if len(parts) < 2 || parts[0] != "dropbear" {
+			continue
+		}
+		sec := parts[1]
+		if len(parts) == 2 && val == "dropbear" {
+			if _, ok := sections[sec]; !ok {
+				sections[sec] = make(map[string]string)
+				order = append(order, sec)
+			}
+			continue
+		}
+		if len(parts) == 3 {
+			if _, ok := sections[sec]; !ok {
+				sections[sec] = make(map[string]string)
+				order = append(order, sec)
+			}
+			sections[sec][parts[2]] = val
+		}
+	}
+
+	targetSec := "main"
+	if _, ok := sections["main"]; ok {
+		targetSec = "main"
+	} else if len(order) > 0 {
+		targetSec = order[0]
+	} else {
+		return "@dropbear[0]", cfg
+	}
+
+	vals := sections[targetSec]
+	parseBoolOff := func(v string) bool {
+		l := strings.ToLower(strings.TrimSpace(v))
+		return l != "0" && l != "off" && l != "false" && l != "no"
+	}
+	if v, ok := vals["enable"]; ok {
+		cfg.Enabled = parseBoolOff(v)
+	}
+	if v, ok := vals["Port"]; ok {
+		if p, err := strconv.Atoi(v); err == nil && p >= 1 && p <= 65535 {
+			cfg.Port = p
+		}
+	} else if v, ok := vals["port"]; ok {
+		if p, err := strconv.Atoi(v); err == nil && p >= 1 && p <= 65535 {
+			cfg.Port = p
+		}
+	}
+	if v, ok := vals["PasswordAuth"]; ok {
+		cfg.PasswordAuth = parseBoolOff(v)
+	}
+	if v, ok := vals["RootPasswordAuth"]; ok {
+		cfg.RootPasswordAuth = parseBoolOff(v)
+	}
+	if v, ok := vals["Interface"]; ok && v != "" {
+		cfg.Interface = v
+	}
+	return targetSec, cfg
+}
+
+func readAuthorizedKeys(path string) []string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return []string{}
+	}
+	keys := []string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		keys = append(keys, line)
+	}
+	return keys
+}
+
+func (s *Store) detectDropbearSection() string {
+	if s.mock {
+		return "main"
+	}
+	out, err := s.execCmd("uci", "show", "dropbear")
+	if err != nil {
+		return "@dropbear[0]"
+	}
+	sec, _ := ParseDropbearUCI(out)
+	return sec
+}
+
+func (s *Store) GetSSH() model.SSHConfig {
+	if s.mock {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		keys := make([]string, len(s.mockSSH.AuthorizedKeys))
+		copy(keys, s.mockSSH.AuthorizedKeys)
+		out := s.mockSSH
+		out.AuthorizedKeys = keys
+		return out
+	}
+	raw, _ := s.execCmd("uci", "show", "dropbear")
+	_, cfg := ParseDropbearUCI(raw)
+	cfg.AuthorizedKeys = readAuthorizedKeys(s.getAuthKeysPath())
+	return cfg
+}
+
+func cleanAndValidateSSHKeys(keys []string) ([]string, error) {
+	cleaned := make([]string, 0, len(keys))
+	for idx, raw := range keys {
+		for _, r := range raw {
+			if r == '\r' || r == '\n' || r == 0 || r < 0x20 || r == 0x7f {
+				return nil, fmt.Errorf("第 %d 条 SSH 公钥包含非法换行或控制字符", idx+1)
+			}
+		}
+		k := strings.TrimSpace(raw)
+		if k == "" {
+			continue
+		}
+		validPrefix := false
+		for _, p := range validSSHKeyPrefixes {
+			if strings.HasPrefix(k, p) {
+				validPrefix = true
+				break
+			}
+		}
+		if !validPrefix {
+			return nil, fmt.Errorf("第 %d 条 SSH 公钥前缀不合法（需以 ssh-ed25519 / ssh-rsa / ecdsa-sha2-* / sk-ssh-ed25519@openssh.com 开头）", idx+1)
+		}
+		fields := strings.Fields(k)
+		if len(fields) < 2 || len(fields[1]) < 16 {
+			return nil, fmt.Errorf("第 %d 条 SSH 公钥内容不完整", idx+1)
+		}
+		cleaned = append(cleaned, k)
+	}
+	return cleaned, nil
+}
+
+func (s *Store) PlanSSH(cfg model.SSHConfig) ([]string, error) {
+	if cfg.Port < 1 || cfg.Port > 65535 {
+		return nil, fmt.Errorf("SSH 监听端口必须在 1..65535 范围内")
+	}
+	cleanedKeys, err := cleanAndValidateSSHKeys(cfg.AuthorizedKeys)
+	if err != nil {
+		return nil, err
+	}
+	if len(cleanedKeys) == 0 && (!cfg.PasswordAuth || !cfg.RootPasswordAuth) {
+		return nil, fmt.Errorf("防锁死保护：未配置任何 SSH 公钥时，禁止关闭密码登录")
+	}
+	sec := s.detectDropbearSection()
+	enableVal := "0"
+	if cfg.Enabled {
+		enableVal = "1"
+	}
+	pwAuthVal := "off"
+	if cfg.PasswordAuth {
+		pwAuthVal = "on"
+	}
+	rootPwAuthVal := "off"
+	if cfg.RootPasswordAuth {
+		rootPwAuthVal = "on"
+	}
+	return []string{
+		fmt.Sprintf("uci set dropbear.%s.enable='%s'", sec, enableVal),
+		fmt.Sprintf("uci set dropbear.%s.Port='%d'", sec, cfg.Port),
+		fmt.Sprintf("uci set dropbear.%s.PasswordAuth='%s'", sec, pwAuthVal),
+		fmt.Sprintf("uci set dropbear.%s.RootPasswordAuth='%s'", sec, rootPwAuthVal),
+		"uci commit dropbear",
+		fmt.Sprintf("原子写入 %s（共 %d 条公钥，权限 0600）", s.getAuthKeysPath(), len(cleanedKeys)),
+		"/etc/init.d/dropbear restart",
+	}, nil
+}
+
+func (s *Store) ExportBundle(ppu model.PPUStatus) model.ConfigBundle {
+	sshCfg := s.GetSSH()
+	return model.ConfigBundle{
+		SchemaVersion: 1,
+		ExportedAt:    time.Now(),
+		PON:           s.GetPON(),
+		Bridge:        s.GetBridge(ppu),
+		NTP:           s.GetNTP(),
+		SSH:           &sshCfg,
+	}
+}
+
+func uciGet(key, fallback string) string {
+	out, err := runUCI("get", key)
+	if err != nil {
+		return fallback
+	}
+	v := strings.TrimSpace(out)
+	if v == "" {
+		return fallback
+	}
+	return v
+}
+
+func runUCI(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "uci", args...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+func readBoolParam(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	v := strings.TrimSpace(string(b))
+	return v == "Y" || v == "1" || strings.EqualFold(v, "true")
+}

@@ -1,0 +1,970 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M8 16h16M16 8v16' stroke='%23fff' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23fff'/%3E%3C/svg%3E">
+  <title>Modemlab</title>
+  <script>
+    (function () {
+      try {
+        var root = document.documentElement;
+        root.classList.add("is-booting");
+        var pref = localStorage.getItem("modemlab_theme_pref") || "auto";
+        var dark = pref === "dark" || (pref === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        root.setAttribute("data-theme", dark ? "dark" : "light");
+        root.setAttribute("data-theme-pref", pref);
+        var tab = (location.hash || "").replace(/^#/, "");
+        var valid = { overview: 1, pon: 1, bridge: 1, security: 1, diag: 1, system: 1 };
+        root.setAttribute("data-tab", valid[tab] ? tab : "overview");
+        var collapsed = localStorage.getItem("modemlab_sidebar") === "collapsed";
+        root.setAttribute("data-sidebar", collapsed ? "collapsed" : "expanded");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left UniFi-style Sidebar -->
+    <aside class="sidebar">
+      <div class="sb-brand">
+        <div class="sb-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+            <path d="M2 17l10 5 10-5"/>
+            <path d="M2 12l10 5 10-5"/>
+          </svg>
+        </div>
+        <div class="sb-brand-text">
+          <div class="sb-name">Modemlab</div>
+          <div class="sb-model mono" id="sbModel">F7005TV3</div>
+        </div>
+      </div>
+
+      <nav class="sb-nav" role="tablist" aria-label="主导航">
+        <button class="nav-item" data-tab="overview" role="tab" aria-selected="false" title="总览">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+          <span>总览</span>
+        </button>
+        <button class="nav-item" data-tab="pon" role="tab" aria-selected="false" title="光口认证">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+            <circle cx="12" cy="19.5" r="1.2" fill="currentColor"/>
+            <path d="M2 8.82a15 15 0 0 1 20 0"/>
+          </svg>
+          <span>光口认证</span>
+        </button>
+        <button class="nav-item" data-tab="bridge" role="tab" aria-selected="false" title="通道转发">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="5" cy="12" r="2.5"/>
+            <circle cx="19" cy="6" r="2.5"/>
+            <circle cx="19" cy="18" r="2.5"/>
+            <path d="M7.5 11.2L16.5 6.8"/>
+            <path d="M7.5 12.8L16.5 17.2"/>
+          </svg>
+          <span>通道转发</span>
+        </button>
+        <button class="nav-item" data-tab="security" role="tab" aria-selected="false" title="访问与安全">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+          <span>访问与安全</span>
+        </button>
+        <button class="nav-item" data-tab="diag" role="tab" aria-selected="false" title="诊断与日志">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 17 10 11 4 5"/>
+            <line x1="12" y1="19" x2="20" y2="19"/>
+          </svg>
+          <span>诊断与日志</span>
+        </button>
+        <button class="nav-item" data-tab="system" role="tab" aria-selected="false" title="系统维护">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>系统维护</span>
+        </button>
+      </nav>
+
+      <div class="sb-footer">
+        <div class="sb-status-card">
+          <div class="sb-status-top">
+            <span class="sb-status-row">
+              <span class="dot" id="ponDot"></span>
+              <span id="sbPonText">光口检测中</span>
+            </span>
+            <span class="sb-status-rx tabular" id="headerRx">-- dBm</span>
+          </div>
+          <div class="sb-status-mode mono" id="sbPonMode">--</div>
+        </div>
+        <div class="theme-seg" id="themeSeg" role="group" aria-label="主题模式">
+          <button type="button" class="theme-opt" data-theme-pref="auto">自动</button>
+          <button type="button" class="theme-opt" data-theme-pref="light">浅色</button>
+          <button type="button" class="theme-opt" data-theme-pref="dark">深色</button>
+        </div>
+        <button type="button" class="icon-btn sb-theme-cycle" id="btnThemeCycle" title="切换主题" aria-label="切换主题">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Right Workspace -->
+    <div class="workspace">
+      <header class="page-header">
+        <div class="page-header-left">
+          <button type="button" class="icon-btn sb-toggle" id="btnSidebarToggle" aria-label="收起或展开侧边栏" aria-expanded="true" title="收起侧边栏">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+          </button>
+          <h1 id="pageTitle">总览</h1>
+          <span class="mode-badge" id="envBadge" hidden></span>
+          <button type="button" class="mode-badge mode-badge-btn" id="emptyPwdBadge" hidden>当前未设置管理员密码，建议立即设置</button>
+        </div>
+        <div class="page-header-right">
+          <span class="header-meta tabular" id="headerMeta">--</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnLogout" hidden>退出登录</button>
+          <div class="rollback-inline" id="rollbackBar" hidden>
+            <span class="rollback-timer tabular" id="rollbackSec">60s</span>
+            <span class="rollback-text"><strong id="rollbackScope">配置待确认</strong> · 超时自动回滚</span>
+            <div class="rollback-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnManualRollback">立即回滚</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnConfirmApply">确认生效</button>
+            </div>
+          </div>
+        </div>
+        <div class="rollback-progress" id="rollbackProgWrap" hidden>
+          <div class="rollback-progress-fill" id="rollbackProg"></div>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <!-- Tab 1: 总览 -->
+        <section class="panel" id="tab-overview">
+          <div class="kpi-row">
+            <article class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">接收光功率</span>
+                <span class="pill" id="kpiOptGrade">--</span>
+              </div>
+              <div class="kpi-val tabular" id="rxPowerVal">--</div>
+              <div class="mini-gauge">
+                <div class="mini-gauge-track">
+                  <div class="zone-low"></div>
+                  <div class="zone-ok"></div>
+                  <div class="zone-high"></div>
+                  <div class="mini-needle" id="rxNeedle" style="left:50%"></div>
+                </div>
+                <div class="mini-scale tabular"><span>-30</span><span>最佳 -24.5 ~ -8</span><span>0</span></div>
+              </div>
+            </article>
+
+            <article class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">发送光功率 · 光模块</span>
+                <span class="muted mono" id="kpiLlid">--</span>
+              </div>
+              <div class="kpi-val tabular" id="txPowerVal">--</div>
+              <div class="kpi-sub tabular" id="optSubVal">温度 -- °C · CRC 0</div>
+            </article>
+
+            <article class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">PPU 硬件卸载</span>
+                <span class="pill" id="ppuPill">--</span>
+              </div>
+              <div class="kpi-val tabular" id="ppuVal">--</div>
+              <div class="kpi-sub tabular" id="ppuSubVal">FDB -- · 溢出 0</div>
+            </article>
+
+            <article class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">实时总吞吐</span>
+                <span class="muted mono" id="lanSpeedTag">--</span>
+              </div>
+              <div class="kpi-val tabular" id="rateVal">--</div>
+              <div class="kpi-sub tabular" id="rateSubVal">下行 -- / 上行 -- Mbps</div>
+            </article>
+          </div>
+
+          <!-- Strict 2x2 Bento Grid: Row 1 aligns left/right, Row 2 aligns left/right -->
+          <div class="dash-grid">
+            <!-- Row 1 Left: Live Throughput Chart -->
+            <article class="card card-flex chart-card">
+              <div class="card-head">
+                <div>
+                  <h2>实时带宽趋势</h2>
+                  <p class="sub-note">LAN1 2.5G 实时速率（每 2 秒采样）</p>
+                </div>
+                <div class="chart-legend tabular">
+                  <span class="legend-item"><i class="leg-dot leg-rx"></i>下行 <b id="legRx">0.0</b> Mbps</span>
+                  <span class="legend-item"><i class="leg-dot leg-tx"></i>上行 <b id="legTx">0.0</b> Mbps</span>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <svg id="trafficChart" viewBox="0 0 600 180" preserveAspectRatio="none">
+                  <defs>
+                    <linearGradient id="gradRx" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28"/>
+                      <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.01"/>
+                    </linearGradient>
+                    <linearGradient id="gradTx" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="var(--ok)" stop-opacity="0.22"/>
+                      <stop offset="100%" stop-color="var(--ok)" stop-opacity="0.01"/>
+                    </linearGradient>
+                  </defs>
+                  <g class="chart-grid">
+                    <line x1="0" y1="16" x2="600" y2="16"/>
+                    <line x1="0" y1="90" x2="600" y2="90"/>
+                    <line x1="0" y1="164" x2="600" y2="164"/>
+                  </g>
+                  <path id="chartAreaRx" fill="url(#gradRx)" d=""/>
+                  <path id="chartAreaTx" fill="url(#gradTx)" d=""/>
+                  <path id="chartLineRx" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" d=""/>
+                  <path id="chartLineTx" fill="none" stroke="var(--ok)" stroke-width="1.75" stroke-linejoin="round" d=""/>
+                </svg>
+                <div class="chart-axis tabular">
+                  <span id="chartMax">20 Mbps</span>
+                  <span id="chartMid">10 Mbps</span>
+                  <span>0 Mbps</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Row 1 Right: Physical Port Panel -->
+            <article class="card card-flex">
+              <div class="card-head">
+                <div>
+                  <h2>物理接口状态</h2>
+                  <p class="sub-note">F7005TV3 端口与硬件桥</p>
+                </div>
+              </div>
+              <div class="port-bay" id="portBay"></div>
+              <div class="port-list" id="portList"></div>
+            </article>
+
+            <!-- Row 2 Left: Active Hardware Bridge Slots -->
+            <article class="card card-flex">
+              <div class="card-head">
+                <h2>活跃硬件桥接槽位</h2>
+                <span class="muted mono" id="errSummary">CRC 0 / EOP 0</span>
+              </div>
+              <div class="slot-list" id="ppuSlots"></div>
+            </article>
+
+            <!-- Row 2 Right: Device Health -->
+            <article class="card card-flex">
+              <div class="card-head">
+                <h2>设备运行概况</h2>
+                <span class="muted mono" id="appVer">--</span>
+              </div>
+              <div class="sys-metrics" id="sysBrief"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Tab 2: 光口认证 -->
+        <section class="panel" id="tab-pon">
+          <form id="ponForm" class="pon-layout">
+            <!-- Row 1: 4-Column PON Mode Selector (mirrors Overview 4-col KPI cadence) -->
+            <div class="pon-mode-row" id="ponModeCards">
+              <button type="button" class="mode-card" data-mode="10gepon_asym">
+                <div class="mode-card-top">
+                  <span class="mode-family">EPON 制式</span>
+                  <span class="mode-radio" aria-hidden="true"></span>
+                </div>
+                <div class="mode-card-title">10G-EPON</div>
+                <div class="mode-card-sub tabular">非对称 · 下行 10G / 上行 1G</div>
+              </button>
+              <button type="button" class="mode-card" data-mode="xgpon">
+                <div class="mode-card-top">
+                  <span class="mode-family">GPON 制式</span>
+                  <span class="mode-radio" aria-hidden="true"></span>
+                </div>
+                <div class="mode-card-title">XG-PON</div>
+                <div class="mode-card-sub tabular">非对称 · 下行 10G / 上行 2.5G</div>
+              </button>
+              <button type="button" class="mode-card" data-mode="epon">
+                <div class="mode-card-top">
+                  <span class="mode-family">EPON 制式</span>
+                  <span class="mode-radio" aria-hidden="true"></span>
+                </div>
+                <div class="mode-card-title">EPON</div>
+                <div class="mode-card-sub tabular">千兆 · 下行 1G / 上行 1G</div>
+              </button>
+              <button type="button" class="mode-card" data-mode="gpon">
+                <div class="mode-card-top">
+                  <span class="mode-family">GPON 制式</span>
+                  <span class="mode-radio" aria-hidden="true"></span>
+                </div>
+                <div class="mode-card-title">GPON</div>
+                <div class="mode-card-sub tabular">常规 · 下行 2.5G / 上行 1.25G</div>
+              </button>
+            </div>
+            <input type="hidden" name="mode" id="ponMode" value="10gepon_asym">
+
+            <!-- Row 2: Balanced 50/50 Settings Cards (aligned to 4-col center seam) -->
+            <div class="bento-2">
+              <article class="card card-flex">
+                <div class="card-head">
+                  <div>
+                    <h2>运营商与硬件标识</h2>
+                    <p class="sub-note">双模光口协议与设备标识</p>
+                  </div>
+                  <span class="pill">双模光口</span>
+                </div>
+
+                <div class="setting-list">
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">运营商标准</div>
+                      <div class="setting-desc">底层注册与兼容策略</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <div class="seg-group" id="ponOpSeg">
+                        <button type="button" class="seg-btn" data-op="CTC">电信</button>
+                        <button type="button" class="seg-btn" data-op="CU">联通</button>
+                        <button type="button" class="seg-btn" data-op="CMCC">移动</button>
+                        <button type="button" class="seg-btn" data-op="GENERIC">通用</button>
+                      </div>
+                      <input type="hidden" name="operator_id" id="ponOperator" value="CTC">
+                    </div>
+                  </div>
+
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">OAM / OMCI 协议</div>
+                      <div class="setting-desc">国内通常选 CTC 扩展</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <div class="seg-group" id="ponOamSeg">
+                        <button type="button" class="seg-btn" data-oam="ctc">CTC 扩展</button>
+                        <button type="button" class="seg-btn" data-oam="standard">标准协议</button>
+                      </div>
+                      <input type="hidden" name="oam_operator" id="ponOam" value="ctc">
+                    </div>
+                  </div>
+
+                  <label class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">光猫 SN 序列号</div>
+                      <div class="setting-desc">12 或 16 位序列号</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="text" name="serial_number" id="ponSn" class="ctrl-input mono" placeholder="留空不修改">
+                    </div>
+                  </label>
+
+                  <label class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">PON 口 MAC 地址</div>
+                      <div class="setting-desc">格式 XX:XX:XX:XX:XX:XX</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="text" name="pon_mac" id="ponMac" class="ctrl-input mono" placeholder="留空不修改">
+                    </div>
+                  </label>
+                </div>
+              </article>
+
+              <article class="card card-flex">
+                <div class="card-head">
+                  <div>
+                    <h2>线路认证凭据</h2>
+                    <p class="sub-note">留空字段不覆盖原值</p>
+                  </div>
+                  <span class="pill ok" id="regBadge">已注册在线</span>
+                </div>
+
+                <div class="setting-list">
+                  <label class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">LOID（逻辑标识）</div>
+                      <div class="setting-desc">宽带装维提供的逻辑 ID</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="text" name="loid" id="ponLoid" class="ctrl-input mono" placeholder="输入 LOID">
+                    </div>
+                  </label>
+
+                  <label class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">LOID 密码</div>
+                      <div class="setting-desc">多数地区可留空</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <div class="input-with-btn">
+                        <input type="password" name="loid_password" id="ponLoidPass" class="ctrl-input mono" placeholder="可选">
+                        <button type="button" class="input-eye" id="btnToggleLoidPass">显示</button>
+                      </div>
+                    </div>
+                  </label>
+
+                  <label class="setting-row" id="fieldPloam">
+                    <div class="setting-info">
+                      <div class="setting-name">PLOAM Password</div>
+                      <div class="setting-desc" id="ploamHint">仅 GPON / XG-PON 生效</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="text" name="ploam_password" id="ponPloam" class="ctrl-input mono" placeholder="当前 EPON 制式无需填写" disabled>
+                    </div>
+                  </label>
+
+                  <div class="setting-row setting-row-actions">
+                    <div class="setting-info">
+                      <div class="setting-name">安全回滚保护</div>
+                      <div class="setting-desc">60 秒未确认自动回滚</div>
+                    </div>
+                    <div class="setting-ctrl setting-ctrl-btns">
+                      <button type="button" class="btn btn-ghost btn-sm" id="btnPonPreview">预览变更</button>
+                      <button type="submit" class="btn btn-primary btn-sm">应用配置</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <!-- Row 3: Unified Horizontal OLT Registration Pipeline (unique metrics only) -->
+            <article class="card">
+              <div class="card-head reg-head">
+                <div>
+                  <h2>OLT 注册流程与排障状态</h2>
+                  <p class="sub-note">按步骤定位注册卡点</p>
+                </div>
+                <div class="ddm-chips tabular">
+                  <span class="ddm-chip">供电电压 <b id="ddmVolt">--</b></span>
+                  <span class="ddm-chip">激光偏置 <b id="ddmBias">--</b></span>
+                </div>
+              </div>
+              <div class="reg-pipeline" id="regSteps">
+                <div class="reg-step is-done" id="regStep1">
+                  <div class="reg-num">1</div>
+                  <div class="reg-body">
+                    <div class="reg-title">物理光信号</div>
+                    <div class="reg-sub mono" id="regSub1">RX -- dBm</div>
+                  </div>
+                </div>
+                <div class="reg-arrow" aria-hidden="true">›</div>
+                <div class="reg-step is-done" id="regStep2">
+                  <div class="reg-num">2</div>
+                  <div class="reg-body">
+                    <div class="reg-title">链路协商</div>
+                    <div class="reg-sub mono" id="regSub2">--</div>
+                  </div>
+                </div>
+                <div class="reg-arrow" aria-hidden="true">›</div>
+                <div class="reg-step is-done" id="regStep3">
+                  <div class="reg-num">3</div>
+                  <div class="reg-body">
+                    <div class="reg-title">OLT 身份认证</div>
+                    <div class="reg-sub mono" id="regSub3">--</div>
+                  </div>
+                </div>
+                <div class="reg-arrow" aria-hidden="true">›</div>
+                <div class="reg-step is-done" id="regStep4">
+                  <div class="reg-num">4</div>
+                  <div class="reg-body">
+                    <div class="reg-title">通道分配</div>
+                    <div class="reg-sub mono" id="regSub4">LLID --</div>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </form>
+        </section>
+
+        <!-- Tab 3: 通道转发 -->
+        <section class="panel" id="tab-bridge">
+          <div class="bridge-layout">
+            <!-- Row 1: 4-Column L2 Hardware & Policy Summary -->
+            <div class="pon-mode-row">
+              <div class="stat-card">
+                <div class="stat-card-top">
+                  <span class="mode-family">转发架构</span>
+                  <span class="pill ok">纯桥接</span>
+                </div>
+                <div class="stat-card-title">二层直通</div>
+                <div class="mode-card-sub">单口 2.5G 复用 · 无 NAT / 无 DHCP</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-card-top">
+                  <span class="mode-family">PPU 硬件引擎</span>
+                  <span class="pill" id="brPpuPill">检测中</span>
+                </div>
+                <div class="stat-card-title" id="brPpuTitle">--</div>
+                <div class="mode-card-sub tabular" id="brPpuSub">等待读取硬件卸载引擎</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-card-top">
+                  <span class="mode-family">组播防回流</span>
+                  <span class="pill" id="brMcastPill">按需</span>
+                </div>
+                <div class="stat-card-title" id="brMcastTitle">--</div>
+                <div class="mode-card-sub tabular" id="brMcastSub">独立组播 VLAN 自动防环路</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-card-top">
+                  <span class="mode-family">下联 VLAN 规划</span>
+                  <span class="pill" id="brLanPill">LAN1 2.5G</span>
+                </div>
+                <div class="stat-card-title" id="brLanTitle">--</div>
+                <div class="mode-card-sub tabular" id="brLanSub">统计发往主路由的通道映射</div>
+              </div>
+            </div>
+
+            <!-- Row 2: Balanced 50/50 Settings Cards -->
+            <div class="bento-2">
+              <article class="card card-flex">
+                <div class="card-head">
+                  <div>
+                    <h2>业务通道</h2>
+                    <p class="sub-note">光纤到 LAN1 二层映射</p>
+                  </div>
+                  <div class="head-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" id="btnAddBroadband">+ 宽带</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btnAddIptv">+ IPTV</button>
+                  </div>
+                </div>
+                <div id="bridgeList" class="channel-list"></div>
+              </article>
+
+              <article class="card card-flex">
+                <div class="card-head">
+                  <div>
+                    <h2>硬件直通与管理入口</h2>
+                    <p class="sub-note">PPU 卸载与管理地址</p>
+                  </div>
+                  <span class="pill">LAN1 2.5G</span>
+                </div>
+                <div class="setting-list">
+                  <label class="setting-row setting-row-toggle">
+                    <div class="setting-info">
+                      <div class="setting-name">EPON 无 VLAN 硬件直通</div>
+                      <div class="setting-desc">无标签 EPON 走 PPU 直通</div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="optEponUntagged">
+                      <span class="switch-track"></span>
+                    </span>
+                  </label>
+
+                  <label class="setting-row setting-row-toggle">
+                    <div class="setting-info">
+                      <div class="setting-name">GPON 无 VLAN 硬件直通</div>
+                      <div class="setting-desc">无标签 GPON 按需开启</div>
+                    </div>
+                    <span class="switch">
+                      <input type="checkbox" id="optGponUntagged">
+                      <span class="switch-track"></span>
+                    </span>
+                  </label>
+
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">后台管理地址</div>
+                      <div class="setting-desc">挂载于 br-lan 管理口</div>
+                    </div>
+                    <div class="setting-ctrl setting-ctrl-dual">
+                      <input type="text" id="mgmtIp" class="ctrl-input mono" value="192.168.1.1" placeholder="IP">
+                      <input type="text" id="mgmtMask" class="ctrl-input mono" value="255.255.255.0" placeholder="掩码">
+                    </div>
+                  </div>
+
+                  <div class="setting-row setting-row-actions">
+                    <div class="setting-info">
+                      <div class="setting-name">安全回滚保护</div>
+                      <div class="setting-desc">60 秒未确认自动回滚</div>
+                    </div>
+                    <div class="setting-ctrl setting-ctrl-btns">
+                      <button type="button" class="btn btn-ghost btn-sm" id="btnBridgePreview">预览变更</button>
+                      <button type="button" class="btn btn-primary btn-sm" id="btnBridgeApply">应用配置</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <!-- Row 3: Live Single-Port VLAN Multiplexing Topology -->
+            <article class="card">
+              <div class="card-head reg-head">
+                <div>
+                  <h2>LAN1 2.5G 单口复用拓扑预览</h2>
+                  <p class="sub-note">核对发往主路由的 VLAN 映射</p>
+                </div>
+                <div class="ddm-chips tabular" id="topoSummaryChips"></div>
+              </div>
+              <div class="topo-grid" id="bridgeTopology"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Tab 4: 访问与安全 -->
+        <section class="panel" id="tab-security">
+          <div class="sys-layout">
+            <!-- Row 1: 4-Column Security Summary Tiles -->
+            <div class="pon-mode-row">
+              <div class="stat-card">
+                <div class="stat-card-top">
+                  <span class="mode-family">管理密码</span>
+                  <span class="pill ok" id="secPwdPill">已保护</span>
+                </div>
+                <div class="stat-card-title" id="secPwdTitle">已设密码</div>
+                <div class="mode-card-sub">Web 与 SSH 同步</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-card-top">
+                  <span class="mode-family">SSH 服务</span>
+                  <span class="pill ok" id="secSshPill">运行中</span>
+                </div>
+                <div class="stat-card-title" id="secSshTitle">端口 22</div>
+                <div class="mode-card-sub">Dropbear · 仅 LAN 监听</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-card-top">
+                  <span class="mode-family">SSH 公钥</span>
+                  <span class="pill" id="secKeysPill">密码可用</span>
+                </div>
+                <div class="stat-card-title" id="secKeysTitle">0 条</div>
+                <div class="mode-card-sub mono">authorized_keys</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-card-top">
+                  <span class="mode-family">登录防护</span>
+                  <span class="pill ok">已启用</span>
+                </div>
+                <div class="stat-card-title">防爆破限流</div>
+                <div class="mode-card-sub">连错 5 次锁 60 秒</div>
+              </div>
+            </div>
+
+            <!-- Row 2: Balanced 50/50 4-Row Settings Cards -->
+            <div class="bento-2">
+              <article class="card card-flex" id="pwdCard">
+                <div class="card-head">
+                  <div>
+                    <h2>管理员密码</h2>
+                    <p class="sub-note" id="pwdCardNote">同步更新 Web 与 SSH 密码</p>
+                  </div>
+                  <span class="pill ok" id="pwdStatusPill">已设密码</span>
+                </div>
+                <form id="pwdForm" class="setting-list">
+                  <label class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">当前密码</div>
+                      <div class="setting-desc" id="pwdCurrentDesc">验证当前密码</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="password" id="pwdCurrent" class="ctrl-input mono" autocomplete="current-password" placeholder="输入当前密码">
+                    </div>
+                  </label>
+                  <label class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">新密码</div>
+                      <div class="setting-desc">4 ~ 128 位字符</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="password" id="pwdNew" class="ctrl-input mono" autocomplete="new-password" placeholder="输入新密码（至少 4 位）">
+                    </div>
+                  </label>
+                  <label class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">确认新密码</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="password" id="pwdConfirm" class="ctrl-input mono" autocomplete="new-password" placeholder="再次输入新密码">
+                    </div>
+                  </label>
+                  <div class="setting-row setting-row-actions">
+                    <div class="setting-info">
+                      <div class="setting-name">同步更新</div>
+                      <div class="setting-desc">修改后吊销其他会话</div>
+                    </div>
+                    <div class="setting-ctrl setting-ctrl-btns">
+                      <button type="submit" class="btn btn-primary btn-sm" id="btnSavePwd">修改密码</button>
+                    </div>
+                  </div>
+                </form>
+              </article>
+
+              <article class="card card-flex" id="sshCard">
+                <div class="card-head">
+                  <div>
+                    <h2>SSH 访问策略</h2>
+                    <p class="sub-note">Dropbear 端口与登录方式</p>
+                  </div>
+                  <span class="pill ok" id="sshStatusPill">端口 22</span>
+                </div>
+                <form id="sshForm" class="setting-list">
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">启用 SSH 服务</div>
+                      <div class="setting-desc">Dropbear 开关</div>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="sshEnabled" checked>
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                  <label class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">监听端口</div>
+                      <div class="setting-desc">1 ~ 65535，默认 22</div>
+                    </div>
+                    <div class="setting-ctrl">
+                      <input type="number" id="sshPort" class="ctrl-input mono" min="1" max="65535" value="22">
+                    </div>
+                  </label>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">允许密码登录</div>
+                      <div class="setting-desc">无公钥时禁止关闭</div>
+                    </div>
+                    <label class="switch">
+                      <input type="checkbox" id="sshPasswordAuth" checked>
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                  <div class="setting-row setting-row-actions">
+                    <div class="setting-info">
+                      <div class="setting-name">应用变更</div>
+                      <div class="setting-desc">与下方公钥一并保存</div>
+                    </div>
+                    <div class="setting-ctrl setting-ctrl-btns">
+                      <button type="button" class="btn btn-ghost btn-sm" id="btnSshPreview">预览变更</button>
+                      <button type="submit" class="btn btn-primary btn-sm" id="btnSshSave">保存配置</button>
+                    </div>
+                  </div>
+                </form>
+              </article>
+            </div>
+
+            <!-- Row 3: Full-Width SSH Authorized Keys Editor -->
+            <article class="card card-flex sec-keys-card" id="secKeysCard">
+              <div class="card-head">
+                <div>
+                  <h2>SSH 授权公钥</h2>
+                  <p class="sub-note">每行一条（ed25519 / rsa / ecdsa），与上方策略一并保存</p>
+                </div>
+                <div class="head-actions">
+                  <span class="pill" id="sshKeysCountPill">0 条</span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnSshKeysPreview">预览变更</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btnSshKeysSave">保存公钥</button>
+                </div>
+              </div>
+              <textarea id="sshKeys" class="ctrl-textarea mono sec-keys-input" rows="4" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... user@host"></textarea>
+            </article>
+          </div>
+        </section>
+
+        <!-- Tab 5: 诊断与日志 -->
+        <section class="panel" id="tab-diag">
+          <div class="sys-layout">
+            <article class="card card-flex sys-diag-card">
+              <div class="card-head">
+                <div class="diag-head-left">
+                  <div>
+                    <h2>实时诊断与系统日志</h2>
+                    <p class="sub-note">光口、PPU、网口与系统日志</p>
+                  </div>
+                  <div class="seg-group" id="diagTabs">
+                    <button type="button" class="seg-btn is-on" data-diag="pon">光口驱动</button>
+                    <button type="button" class="seg-btn" data-diag="ppu">PPU 卸载表</button>
+                    <button type="button" class="seg-btn" data-diag="net">网口链路</button>
+                    <button type="button" class="seg-btn" data-diag="log">系统日志</button>
+                  </div>
+                </div>
+                <div class="head-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnDiagMode">原始输出</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnCopyDiagSanitized">复制脱敏</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnCopyDiag">复制输出</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshDiag">刷新</button>
+                </div>
+              </div>
+              <div class="diag-filter-bar" id="diagFilterBar" hidden>
+                <div class="diag-filter-group" id="logFilterGroup" hidden>
+                  <select id="logLevelFilter" class="ctrl-input diag-select" aria-label="日志级别过滤">
+                    <option value="all">全部级别</option>
+                    <option value="warn">警告及以上</option>
+                    <option value="err">仅错误</option>
+                  </select>
+                  <input type="search" id="logSearch" class="ctrl-input diag-search" placeholder="过滤关键词…">
+                  <label class="diag-chk"><input type="checkbox" id="logReverse" checked> 最新在前</label>
+                </div>
+                <div class="diag-filter-group" id="netFilterGroup" hidden>
+                  <label class="diag-chk"><input type="checkbox" id="netShowAll"> 显示全部内核接口</label>
+                </div>
+              </div>
+              <div class="diag-rich" id="diagRich"></div>
+              <pre class="diag-viewer" id="diagViewer" hidden>正在读取诊断数据...</pre>
+            </article>
+          </div>
+        </section>
+
+        <!-- Tab 6: 系统维护 -->
+        <section class="panel" id="tab-system">
+          <div class="sys-layout">
+            <!-- Row 1: Balanced 50/50 Maintenance Cards (aligned to center seam) -->
+            <div class="bento-2">
+              <article class="card card-flex">
+                <div class="card-head">
+                  <div>
+                    <h2>固件升级</h2>
+                    <p class="sub-note">F7005TV3 镜像校验与刷写</p>
+                  </div>
+                  <span class="pill">sysupgrade.bin</span>
+                </div>
+                <label class="dropzone" id="fwDropzone">
+                  <input type="file" id="fwFile" accept=".bin,.itb" hidden>
+                  <div class="dropzone-title" id="fwFileTitle">点击选择或拖入固件包</div>
+                  <div class="muted" id="fwFileSub">自动校验板型签名，防止误刷变砖</div>
+                </label>
+                <div class="sys-foot-row">
+                  <label class="inline-switch-label">
+                    <span class="switch">
+                      <input type="checkbox" id="fwKeepConfig" checked>
+                      <span class="switch-track"></span>
+                    </span>
+                    <span>保留当前光口与通道配置</span>
+                  </label>
+                  <div class="head-actions">
+                    <button type="button" class="btn btn-primary btn-sm" id="btnFwCheck" disabled>校验固件</button>
+                    <button type="button" class="btn btn-danger btn-sm" id="btnFwUpgrade" hidden>确认刷写</button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="card card-flex">
+                <div class="card-head">
+                  <div>
+                    <h2>时间同步、备份与电源</h2>
+                    <p class="sub-note">校时、备份与电源</p>
+                  </div>
+                  <span class="pill mono" id="sysClockPill" style="white-space:nowrap;">--</span>
+                </div>
+                <div class="setting-list">
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">NTP 时间同步</div>
+                      <div class="setting-desc">主路由 IP 或域名</div>
+                    </div>
+                    <div class="setting-ctrl setting-ctrl-ntp">
+                      <input type="text" id="ntpServer" class="ctrl-input mono" value="192.168.1.2" placeholder="如 192.168.1.2">
+                      <button type="button" class="btn btn-ghost btn-sm" id="btnSaveNtp">保存</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">导出配置备份</div>
+                      <div class="setting-desc">光口、通道、NTP 与 SSH</div>
+                    </div>
+                    <a class="btn btn-ghost btn-sm sys-action-btn" href="/api/v1/system/export" download="modemlab-config.json">导出 JSON</a>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">导入配置校验</div>
+                      <div class="setting-desc">校验 JSON 并一键恢复</div>
+                    </div>
+                    <label class="btn btn-ghost btn-sm sys-action-btn">
+                      导入 JSON
+                      <input type="file" id="importFile" accept=".json" hidden>
+                    </label>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">重启光猫</div>
+                      <div class="setting-desc">中断业务约 30 秒</div>
+                    </div>
+                    <button type="button" class="btn btn-danger btn-sm sys-action-btn" id="btnReboot">重启设备</button>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">恢复出厂设置</div>
+                      <div class="setting-desc">清空配置，需输入 RESET</div>
+                    </div>
+                    <button type="button" class="btn btn-danger btn-sm sys-action-btn" id="btnFactoryReset">恢复出厂</button>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="bridgeEditModal" hidden>
+    <div class="modal-card modal-card-md" role="dialog" aria-modal="true" aria-labelledby="bridgeModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="bridgeModalTitle">编辑业务通道</h3>
+          <p class="sub-note">配置光纤入站 VLAN 与 LAN1 2.5G 出站映射</p>
+        </div>
+        <button type="button" class="modal-close" id="btnCloseBridgeModal" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-form" id="bridgeModalBody"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost btn-sm" id="btnCancelBridgeModal">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnSaveBridgeModal">保存通道</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="planModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="planModalTitle">变更预览</h3>
+          <p class="sub-note" id="planModalSummary"></p>
+        </div>
+        <button type="button" class="modal-close" id="btnClosePlanModal" aria-label="关闭">×</button>
+      </div>
+      <pre class="modal-code" id="planModalCode"></pre>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost btn-sm" id="btnCopyPlan">复制命令</button>
+        <div class="modal-foot-right">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnCancelPlan">关闭</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnApplyFromPlan" hidden>确认并应用</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="authModal" hidden>
+    <form class="modal-card" id="authForm" role="dialog" aria-modal="true" aria-labelledby="authModalTitle" style="max-width:400px;">
+      <div class="modal-head">
+        <div>
+          <h3 id="authModalTitle">登录 Modemlab</h3>
+          <p class="sub-note">使用设备 root 管理员密码继续操作</p>
+        </div>
+      </div>
+      <div class="modal-form">
+        <label class="field">
+          <span>管理员密码（root）</span>
+          <input type="password" id="authPassword" class="mono" autocomplete="current-password" placeholder="输入 root 密码">
+        </label>
+        <div class="muted" id="authError" style="color:var(--danger);" hidden></div>
+      </div>
+      <div class="modal-foot">
+        <span></span>
+        <button type="submit" class="btn btn-primary btn-sm" id="btnAuthSubmit">登录</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>
