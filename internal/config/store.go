@@ -191,6 +191,12 @@ func parsePONDeviceFromNetworkUCI(out string) (section, mac string) {
 	return "", ""
 }
 
+func isPONOffloadSlot(sl model.PPUSlot) bool {
+	mode := strings.ToLower(strings.TrimSpace(sl.Mode))
+	pon := strings.TrimSpace(sl.PONDev)
+	return mode != "local" && pon != "" && pon != "-"
+}
+
 func (s *Store) GetBridge(ppu model.PPUStatus) model.BridgePageConfig {
 	var cfg model.BridgePageConfig
 	if s.mock {
@@ -204,7 +210,9 @@ func (s *Store) GetBridge(ppu model.PPUStatus) model.BridgePageConfig {
 
 	slotByBr := make(map[string]model.PPUSlot, len(ppu.Slots))
 	for _, sl := range ppu.Slots {
-		slotByBr[sl.Bridge] = sl
+		if isPONOffloadSlot(sl) {
+			slotByBr[sl.Bridge] = sl
+		}
 	}
 	for i := range cfg.Bridges {
 		if sl, ok := slotByBr[cfg.Bridges[i].Name]; ok {

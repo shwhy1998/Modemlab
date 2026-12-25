@@ -430,7 +430,8 @@
 
     // Logical bridges list below port bay
     const bridges = ports.filter((p) => p.role === "bridge");
-    const ppuSlotByBridge = new Map((ppu.slots || []).map((s) => [s.bridge, s]));
+    const isPonSlot = (s) => s && (s.mode || "").toLowerCase() !== "local" && s.pon_dev && s.pon_dev !== "-";
+    const ppuSlotByBridge = new Map((ppu.slots || []).filter(isPonSlot).map((s) => [s.bridge, s]));
     $("portList").innerHTML = bridges.map((p) => {
       const slot = ppuSlotByBridge.get(p.name);
       const rateHtml = slot

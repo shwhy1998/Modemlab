@@ -263,3 +263,41 @@ network.if_old.device='br-old'
 		t.Fatalf("expected error when uci commit fails")
 	}
 }
+
+func TestGetBridgeIgnoresLocalOnlyPPUSlot(t *testing.T) {
+	st := NewStore(true)
+
+	// Local-only slot (mode=local, pon=-) must NOT light up br-lan as PPU PON offload.
+	cfgLocal := st.GetBridge(model.PPUStatus{
+		Available: true,
+		Slots: []model.PPUSlot{
+			{Index: 0, Bridge: "br-lan", Mode: "local", PONDev: "-", LANDev: "lan1,lan4,lan3,lan2"},
+		},
+	})
+	byName := make(map[string]model.BridgeRule, len(cfgLocal.Bridges))
+	for _, b := range cfgLocal.Bridges {
+		byName[b.Name] = b
+	}
+	if byName["br-lan"].PPUHit {
+		t.Fatalf("expected br-lan PPUHit=false for mode=local slot, got true (%s)", byName["br-lan"].PPUSlot)
+	}
+	if byName["br-iptv"].PPUHit {
+		t.Fatalf("expected br-iptv PPUHit=false when absent from PPU slots")
+	}
+
+	// Real PON offload slots must light up both br-iptv and br-lan.
+	cfgPON := st.GetBridge(model.PPUStatus{
+		Available: true,
+		Slots: []model.PPUSlot{
+			{Index: 0, Bridge: "br-iptv", Mode: "pon", PONDev: "pon.85", McastDev: "pon.51", LANDev: "lan1.85"},
+			{Index: 1, Bridge: "br-lan", Mode: "pon-untagged", PONDev: "pon", LANDev: "lan1"},
+		},
+	})
+	byName = make(map[string]model.BridgeRule, len(cfgPON.Bridges))
+	for _, b := range cfgPON.Bridges {
+		byName[b.Name] = b
+	}
+	if !byName["br-lan"].PPUHit || !byName["br-iptv"].PPUHit {
+		t.Fatalf("expected both br-lan (%v) and br-iptv (%v) PPUHit=true for PON offload slots", byName["br-lan"].PPUHit, byName["br-iptv"].PPUHit)
+	}
+}
