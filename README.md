@@ -13,12 +13,12 @@
 
 支持桌面端将左侧导航收起为 `64px` 图标窄轨（偏好自动持久化）：
 
-1. **总览**：实时光衰、温度、PPU 硬件直通槽位、2.5G `lan1` 吞吐曲线、设备时间/时区与硬件健康状态。
+1. **总览**：实时光衰、温度、PPU 硬件直通槽位、`PON` + `LAN1~LAN4` 四口状态与物理网口吞吐曲线、设备时间/时区与硬件健康状态。
 2. **光口认证**：4 模式切换、LOID / Password / SN / MAC / 运营商协议配置（空字段防覆盖）及 4 步 OLT 上线排障流水线。
 3. **通道转发**：业务通道管理（弹窗新增/编辑、重名校验、`proto='none'` 接口同步与组播防回流）、`EPON/GPON` 无 VLAN 硬件直通开关、固定 `br-lan` 管理 IP/掩码及实时二层转发拓扑预览（支持 `lan1` 2.5G 单口 VLAN 复用与 `lan1~lan4` 分口直插）。
 4. **访问与安全**：轻量会话鉴权（`/etc/shadow` 校验、防爆破限流、登出）、管理员 `root` 改密同步与空密码引导、Dropbear SSH 服务/端口/密码登录策略及全宽 `authorized_keys` 公钥编辑（无公钥禁关密码登录）。
 5. **诊断与日志**：4 标签结构化可读视图与原始输出切换（光口驱动 / PPU 卸载表 / 网口链路去噪 / 分级 `logread` 日志筛选），支持关键词过滤与一键脱敏复制。
-6. **系统维护**：固件 `sysupgrade.bin` 流式上传校验（并发互斥、64 MB 上限）、NTP 时间同步（支持局域网 IP）、JSON 备份与一键事务恢复（含 SSH）、设备重启及恢复出厂设置（`RESET` 二次确认）。
+6. **系统维护**：控制台单二进制热更新（免重启、业务零中断）、固件 `sysupgrade.bin` 流式上传校验（并发互斥、64 MB 上限）、NTP 时间同步（支持局域网 IP）、JSON 备份与一键事务恢复（含 SSH）、设备重启及恢复出厂设置（`RESET` 二次确认）。
 
 ## 本地开发与编译
 
@@ -51,5 +51,6 @@ GitHub Actions 基于 `fxfall/ZWRT`（`zte_f7005tv3`）构建并发布：
 - `zwrt-zte-zx279133-zte_f7005tv3-initramfs.itb`（内存试跑/首刷版）
 - `test.itb`（与 `initramfs.itb` 一致，方便 TFTP 引导）
 - `zwrt-zte-zx279133-zte_f7005tv3-squashfs-sysupgrade.bin`（正式刷入闪存版）
+- `modemlab-linux-arm64`（单二进制控制台，支持网页「控制台热更新」2 秒无感升级）
 - `mtd-env-tool-linux-arm64`、`flash-console-windows-amd64.exe`（免拆机刷机工具）
 - `sha256sums.txt`（SHA256 校验表）
