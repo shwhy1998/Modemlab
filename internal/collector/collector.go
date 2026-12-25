@@ -474,6 +474,9 @@ func (c *Collector) mockOverview(rb *model.RollbackStatus, readOnly bool) model.
 		Ports: []model.PortStatus{
 			{Name: "pon", Role: "pon", Up: true, SpeedMbps: 10000, Duplex: "full", MAC: "00:11:22:33:44:55", RxMbps: rxRate, TxMbps: txRate},
 			{Name: "lan1", Role: "lan", Up: true, SpeedMbps: 2500, Duplex: "full", MAC: "00:11:22:33:44:56", RxMbps: txRate, TxMbps: rxRate},
+			{Name: "lan2", Role: "lan", Up: false, SpeedMbps: 0, Duplex: "", MAC: "00:11:22:33:44:57", RxMbps: 0, TxMbps: 0},
+			{Name: "lan3", Role: "lan", Up: false, SpeedMbps: 0, Duplex: "", MAC: "00:11:22:33:44:58", RxMbps: 0, TxMbps: 0},
+			{Name: "lan4", Role: "lan", Up: false, SpeedMbps: 0, Duplex: "", MAC: "00:11:22:33:44:59", RxMbps: 0, TxMbps: 0},
 			{Name: "br-lan", Role: "bridge", Up: true, MAC: "00:11:22:33:44:56", RxMbps: rxRate * 0.7, TxMbps: txRate},
 			{Name: "br-iptv", Role: "bridge", Up: true, MAC: "00:11:22:33:44:57", RxMbps: math.Round(rxRate*0.3*100) / 100, TxMbps: 0.08},
 		},

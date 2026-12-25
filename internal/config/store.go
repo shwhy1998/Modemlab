@@ -503,6 +503,8 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 
 	var steps []string
 	seenBridges := make(map[string]bool, len(cfg.Bridges))
+	usedPONEndpoints := make(map[string]string, len(cfg.Bridges))
+	usedLANEndpoints := make(map[string]string, len(cfg.Bridges)*2)
 	for _, b := range cfg.Bridges {
 		if b.Name == "" || !strings.HasPrefix(b.Name, "br-") || !validIfNameRe.MatchString(b.Name) {
 			return nil, fmt.Errorf("网桥名称非法（须以 br- 开头且仅含字母数字下划线连字符）：%q", b.Name)
@@ -515,27 +517,39 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 		if len(b.LANPorts) == 0 {
 			return nil, fmt.Errorf("网桥 %s 至少选择一个 LAN 口", b.Name)
 		}
+		seenLocalPort := make(map[string]bool, len(b.LANPorts))
 		for _, lp := range b.LANPorts {
 			if !validIfNameRe.MatchString(lp) {
 				return nil, fmt.Errorf("网桥 %s 包含非法 LAN 端口名：%q", b.Name, lp)
 			}
+			if seenLocalPort[lp] {
+				return nil, fmt.Errorf("网桥 %s 存在重复网口：%s", b.Name, lp)
+			}
+			seenLocalPort[lp] = true
 		}
 
 		var members []string
+		var ponEp string
 		switch b.PONMode {
 		case "vlan":
 			if !isValidVLAN(b.PONVLAN) {
 				return nil, fmt.Errorf("网桥 %s 的光纤 VLAN 必须在 1..4094 范围内", b.Name)
 			}
-			members = append(members, fmt.Sprintf("pon.%d", b.PONVLAN))
+			ponEp = fmt.Sprintf("pon.%d", b.PONVLAN)
+			members = append(members, ponEp)
 		case "untagged", "":
 			if b.PONVLAN != 0 && !isValidVLAN(b.PONVLAN) {
 				return nil, fmt.Errorf("网桥 %s 的光纤 VLAN 超出有效范围：%d", b.Name, b.PONVLAN)
 			}
-			members = append(members, "pon")
+			ponEp = "pon"
+			members = append(members, ponEp)
 		default:
 			return nil, fmt.Errorf("网桥 %s 的 PON 模式非法：%q", b.Name, b.PONMode)
 		}
+		if prev, exists := usedPONEndpoints[ponEp]; exists {
+			return nil, fmt.Errorf("光口入站冲突：%s 同时被 %s 与 %s 使用", ponEp, prev, b.Name)
+		}
+		usedPONEndpoints[ponEp] = b.Name
 
 		if b.McastVLAN != 0 {
 			if !isValidVLAN(b.McastVLAN) {
@@ -550,13 +564,24 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 				return nil, fmt.Errorf("网桥 %s 的网口 VLAN 必须在 1..4094 范围内", b.Name)
 			}
 			for _, lp := range b.LANPorts {
-				members = append(members, fmt.Sprintf("%s.%d", lp, b.LANVLAN))
+				ep := fmt.Sprintf("%s.%d", lp, b.LANVLAN)
+				if prev, exists := usedLANEndpoints[ep]; exists {
+					return nil, fmt.Errorf("网口冲突：%s 同时被 %s 与 %s 使用（同物理口须换口或使用不同 VLAN）", ep, prev, b.Name)
+				}
+				usedLANEndpoints[ep] = b.Name
+				members = append(members, ep)
 			}
 		case "untagged", "":
 			if b.LANVLAN != 0 && !isValidVLAN(b.LANVLAN) {
 				return nil, fmt.Errorf("网桥 %s 的网口 VLAN 超出有效范围：%d", b.Name, b.LANVLAN)
 			}
-			members = append(members, b.LANPorts...)
+			for _, lp := range b.LANPorts {
+				if prev, exists := usedLANEndpoints[lp]; exists {
+					return nil, fmt.Errorf("网口冲突：%s 同时被 %s 与 %s 使用（同物理口须换口或使用不同 VLAN）", lp, prev, b.Name)
+				}
+				usedLANEndpoints[lp] = b.Name
+				members = append(members, lp)
+			}
 		default:
 			return nil, fmt.Errorf("网桥 %s 的 LAN 模式非法：%q", b.Name, b.LANMode)
 		}
