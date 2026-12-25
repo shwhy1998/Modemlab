@@ -2164,6 +2164,75 @@
     });
   }
 
+  // Console single-binary hot update (no modem reboot)
+  const selfUpdateFile = $("selfUpdateFile");
+  const selfUpdateInfo = $("selfUpdateInfo");
+  const btnSelfUpdate = $("btnSelfUpdate");
+  if (selfUpdateFile && btnSelfUpdate) {
+    selfUpdateFile.addEventListener("change", () => {
+      const f = selfUpdateFile.files && selfUpdateFile.files[0];
+      if (!f) {
+        btnSelfUpdate.disabled = true;
+        if (selfUpdateInfo) selfUpdateInfo.textContent = "选择交叉编译或 CI 产出的 modemlab-linux-arm64（自动校验 ARM64 ELF 与版本试跑）";
+        return;
+      }
+      btnSelfUpdate.disabled = false;
+      if (selfUpdateInfo) selfUpdateInfo.textContent = `已选：${f.name}（${(f.size / (1024 * 1024)).toFixed(2)} MB）`;
+    });
+
+    btnSelfUpdate.addEventListener("click", async () => {
+      const f = selfUpdateFile.files && selfUpdateFile.files[0];
+      if (!f) return;
+      const origLabel = btnSelfUpdate.textContent;
+      btnSelfUpdate.disabled = true;
+      btnSelfUpdate.textContent = "上传校验中…";
+      try {
+        const fd = new FormData();
+        fd.append("binary", f);
+        const resp = await fetch("/api/v1/system/self-update", {
+          method: "POST",
+          body: fd,
+        });
+        let data = {};
+        try { data = await resp.json(); } catch (_) {}
+        if (!resp.ok) {
+          throw new Error(data.error || `热更新失败（HTTP ${resp.status}）`);
+        }
+        showToast(data.message || `热更新成功（${data.version || ""}）`);
+        if (selfUpdateInfo) selfUpdateInfo.textContent = data.message || `已更新：${data.version || ""}`;
+        if (data.restarting) {
+          btnSelfUpdate.textContent = "等待重启…";
+          setTimeout(() => {
+            const started = Date.now();
+            const timer = setInterval(async () => {
+              if (Date.now() - started > 20000) {
+                clearInterval(timer);
+                btnSelfUpdate.disabled = false;
+                btnSelfUpdate.textContent = origLabel;
+                showToast("面板重启超时，请手动刷新页面");
+                return;
+              }
+              try {
+                const ping = await fetch("/api/v1/auth/status", { cache: "no-store" });
+                if (ping.ok) {
+                  clearInterval(timer);
+                  location.reload();
+                }
+              } catch (_) {}
+            }, 800);
+          }, 900);
+        } else {
+          btnSelfUpdate.disabled = false;
+          btnSelfUpdate.textContent = origLabel;
+        }
+      } catch (err) {
+        showToast(err.message);
+        btnSelfUpdate.disabled = false;
+        btnSelfUpdate.textContent = origLabel;
+      }
+    });
+  }
+
   // Boot (preserve active tab across refreshes, zero-flash first paint)
   applyThemePref(themePref);
   let initCollapsed = false;

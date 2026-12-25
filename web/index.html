@@ -905,6 +905,30 @@
                 </div>
               </article>
             </div>
+
+            <!-- Row 2: Hot-update single Go binary without rebooting modem -->
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h2>控制台热更新</h2>
+                  <p class="sub-note">仅更新 Modemlab 单二进制，光猫不重启、宽带与 IPTV 零断网</p>
+                </div>
+                <span class="pill mono">modemlab-linux-arm64</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-name">上传新版本二进制</div>
+                  <div class="setting-desc mono" id="selfUpdateInfo">选择交叉编译或 CI 产出的 modemlab-linux-arm64（自动校验 ARM64 ELF 与版本试跑）</div>
+                </div>
+                <div class="head-actions">
+                  <label class="btn btn-ghost btn-sm sys-action-btn">
+                    选择文件
+                    <input type="file" id="selfUpdateFile" hidden>
+                  </label>
+                  <button type="button" class="btn btn-primary btn-sm" id="btnSelfUpdate" disabled>上传并热更新</button>
+                </div>
+              </div>
+            </article>
           </div>
         </section>
       </main>
