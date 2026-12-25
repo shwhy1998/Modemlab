@@ -48,8 +48,8 @@ go build -trimpath -ldflags="-s -w" -o dist/modemlab-linux-arm64 ./cmd/modemlab
 
 GitHub Actions 基于 `fxfall/ZWRT`（`zte_f7005tv3`）构建并发布：
 
-- `immortalwrt-zte-zx279133-zte_f7005tv3-initramfs.itb`（内存试跑/首刷版）
+- `zwrt-zte-zx279133-zte_f7005tv3-initramfs.itb`（内存试跑/首刷版）
 - `test.itb`（与 `initramfs.itb` 一致，方便 TFTP 引导）
-- `immortalwrt-zte-zx279133-zte_f7005tv3-squashfs-sysupgrade.bin`（正式刷入闪存版）
+- `zwrt-zte-zx279133-zte_f7005tv3-squashfs-sysupgrade.bin`（正式刷入闪存版）
 - `mtd-env-tool-linux-arm64`、`flash-console-windows-amd64.exe`（免拆机刷机工具）
 - `sha256sums.txt`（SHA256 校验表）

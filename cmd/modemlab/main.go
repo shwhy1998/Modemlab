@@ -18,7 +18,7 @@ import (
 	"modemlab/internal/server"
 )
 
-const appVersion = "0.1.0-dev"
+const appVersion = "0.1.0"
 
 func autoDetectWebDir() string {
 	candidates := []string{"web"}

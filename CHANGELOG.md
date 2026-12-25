@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0 (2026-12-25)
 
 ### 新增
 
@@ -11,4 +11,14 @@
 - 轻量会话鉴权（兼容 `/etc/shadow` `$1$`/`$5$`/`$6$`、登录防爆破限流、主动登出）、管理员改密与空密码引导、Dropbear SSH 访问策略与公钥管理（无公钥禁止关闭密码登录）。
 - 固件流式上传与 `sysupgrade -T` 校验（并发互斥、64 MB 上限）、JSON 配置导出与一键事务恢复（含 SSH 配置）、恢复出厂设置（`RESET` 二次确认）及 1 MB JSON 请求体上限保护。
 - 诊断与日志 4 标签结构化可读视图（光口驱动、PPU 卸载表、网口链路去噪排序、分级 `logread` 筛选）、缩进原始输出切换与一键脱敏复制。
-- GitHub Actions `dev`/PR 自动校验流水线（`node --check`、`go vet`、`go test -race`、`linux/arm64` 静态构建）。
+- Phase 2 纯桥接精简固件叠加层（`init.d/modemlab` 接管 `:80` 并启用 `procd` 守护、`99-modemlab-pure-bridge` 首启防失联初始化、`keep.d/modemlab` 升级保留配置）。
+- 脱敏免拆机刷机工具集 `tools/flasher/`（`flash-console`、`mtd-env-tool`、`gen-env`）与 GitHub Actions `dev`/PR 校验及 `ccache` 加速构建工作流。
+
+### 移除
+
+- Phase 2 精简纯桥接固件移除路由与冗余 Web 组件（`LuCI`、`uhttpd`、`rpcd`、`firewall4`、`dnsmasq`、`odhcpd`、`odhcp6c`、`ppp`、`default-settings`）。
+
+### 修复
+
+- `keep.d/modemlab` 补齐 `/etc/rc.d/S99iptv-mcast-iso` 与 `/etc/rc.d/S95iptv-mcast-iso`，避免 `sysupgrade` 升级后的首次启动漏跑 `iptv-mcast-iso` 与 `l2br_epon_untagged=Y`。
+- 修复刷机前审计发现的多项稳定性与安全问题（`iptv-mcast-iso` `brport` 有界等待与原子 `nft -f -`、`dropbear` 重载隔离、`fwBusy` 全链路互斥与回滚清理）。
