@@ -125,8 +125,8 @@ html, body {
   width: 34px;
   height: 34px;
   border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
+  background: transparent;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;

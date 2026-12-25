@@ -18,7 +18,12 @@
 
 - Phase 2 精简纯桥接固件移除路由与冗余 Web 组件（`LuCI`、`uhttpd`、`rpcd`、`firewall4`、`dnsmasq`、`odhcpd`、`odhcp6c`、`ppp`、`default-settings`）。
 
+### 修改
+
+- 统一重绘 Modemlab 品牌 Logo（浏览器标签页 favicon 与侧边栏统一为蓝渐变圆角 + 几何 M 桥接 + 冰蓝光节点），并补充无 VLAN 硬件直通文案说明。
+
 ### 修复
 
+- 修复 `zx279133-l2br` 的 `mode=local`（`pon=-`）本地桥槽位被误判为「PPU 直通」的问题，确保仅真实 PON 硬件卸载槽位点亮直通标记。
 - `keep.d/modemlab` 补齐 `/etc/rc.d/S99iptv-mcast-iso` 与 `/etc/rc.d/S95iptv-mcast-iso`，避免 `sysupgrade` 升级后的首次启动漏跑 `iptv-mcast-iso` 与 `l2br_epon_untagged=Y`。
 - 修复刷机前审计发现的多项稳定性与安全问题（`iptv-mcast-iso` `brport` 有界等待与原子 `nft -f -`、`dropbear` 重载隔离、`fwBusy` 全链路互斥与回滚清理）。
