@@ -424,32 +424,37 @@
       : `<div class="muted">当前无活跃硬件卸载槽位</div>`;
 
     // UniFi Physical Port Bay (PON + LAN1~LAN4)
+    const ponMode = pon.mode || "10G-EPON";
+    const ponTitle = `PON 光口 · ${pon.online ? `${ponMode} · 在线` : "未注册"}`;
     $("portBay").innerHTML = `
-      <div class="phy-port is-pon ${pon.online ? "is-up" : ""}">
+      <div class="phy-port is-pon ${pon.online ? "is-up" : ""}" title="${esc(ponTitle)}">
         <div class="phy-jack">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
             <rect x="4" y="6" width="16" height="12" rx="2"/>
             <circle cx="12" cy="12" r="2.5"/>
           </svg>
         </div>
-        <div>
-          <div class="phy-name">PON 光口</div>
-          <div class="phy-meta mono">${pon.online ? `${esc(pon.mode || "10G-EPON")} · 在线` : "未注册"}</div>
+        <div class="phy-info">
+          <div class="phy-name">PON</div>
+          <div class="phy-meta mono">${pon.online ? esc(ponMode) : "未注册"}</div>
         </div>
       </div>
       ${displayLans.map((p, idx) => {
-        const cap = LAN_PORT_OPTIONS[idx].speed;
+        const opt = LAN_PORT_OPTIONS[idx];
+        const cap = opt.speed;
+        const speedTxt = fmtSpeed(p.speed_mbps);
+        const lanTitle = `${opt.label} · ${p.up ? `${speedTxt} ${p.duplex || "full"}` : `${cap} / 未连`}`;
         return `
-        <div class="phy-port ${p.up ? "is-up" : ""}">
+        <div class="phy-port ${p.up ? "is-up" : ""}" title="${esc(lanTitle)}">
           <div class="phy-jack">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
               <rect x="3" y="5" width="18" height="14" rx="2"/>
               <path d="M7 15v-3m3.3 3v-3m3.4 3v-3m3.3 3v-3"/>
             </svg>
           </div>
-          <div>
-            <div class="phy-name">${esc(LAN_PORT_OPTIONS[idx].label)}</div>
-            <div class="phy-meta mono">${p.up ? `${fmtSpeed(p.speed_mbps)} ${esc(p.duplex || "full")}` : `${cap} / 未连`}</div>
+          <div class="phy-info">
+            <div class="phy-name">${esc(opt.label)}</div>
+            <div class="phy-meta mono">${p.up ? esc(speedTxt) : `${esc(cap)} 未连`}</div>
           </div>
         </div>`;
       }).join("")}
