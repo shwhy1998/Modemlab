@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+    paths-ignore:
+      - 'README.md'
+  pull_request:
+    branches: [dev, main]
+    paths-ignore:
+      - 'README.md'
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check JS syntax
+        run: node --check web/app.js
+
+      - name: Validate firmware overlay scripts
+        run: |
+          for f in \
+            firmware/files/etc/init.d/modemlab \
+            firmware/files/etc/uci-defaults/99-modemlab-pure-bridge; do
+            test -f "$f"
+            if LC_ALL=C grep -q $'\r' "$f"; then
+              echo "CR byte found in $f" >&2
+              exit 1
+            fi
+            sh -n "$f"
+          done
+          test -s firmware/files/lib/upgrade/keep.d/modemlab
+          if LC_ALL=C grep -q $'\r' firmware/files/lib/upgrade/keep.d/modemlab; then
+            echo "CR byte found in firmware/files/lib/upgrade/keep.d/modemlab" >&2
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run tests with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Build Modemlab and flasher binaries
+        run: |
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/modemlab-linux-arm64 ./cmd/modemlab
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/mtd-env-tool-linux-arm64 ./tools/flasher/cmd/mtd-env-tool
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/flash-console-windows-amd64.exe ./tools/flasher/cmd/flash-console
+          go build -trimpath -o dist/gen-env ./tools/flasher/cmd/gen-env
+          ls -lh dist/

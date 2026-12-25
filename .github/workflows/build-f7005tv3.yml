@@ -7,6 +7,11 @@ on:
         description: 'Upstream fxfall/ZWRT branch'
         required: false
         default: 'next'
+      publish_release:
+        description: 'Publish GitHub Release (only allowed on main)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -14,8 +19,39 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      CCACHE_MAXSIZE: 4G
 
     steps:
+      - name: Checkout Modemlab
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify and build Modemlab binary
+        run: |
+          node --check web/app.js
+          go vet ./...
+          go test -count=1 ./...
+          mkdir -p modemlab_bin
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/modemlab ./cmd/modemlab
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/mtd-env-tool-linux-arm64 ./tools/flasher/cmd/mtd-env-tool
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/flash-console-windows-amd64.exe ./tools/flasher/cmd/flash-console
+          ls -lh modemlab_bin/
+
       - name: Free disk space on runner
         run: |
           df -h
@@ -52,26 +88,139 @@ jobs:
           echo "UPSTREAM_BRANCH=$UPSTREAM_BRANCH" >> "$GITHUB_ENV"
           echo "Upstream: $UPSTREAM_BRANCH @ $SHORT_SHA ($COMMIT_DATE) - $COMMIT_MSG"
 
-      - name: Restore build cache (dl + toolchain + ccache)
+      - name: Restore ccache and dl cache
         uses: actions/cache@v4
         with:
           path: |
+            zwrt/.ccache
             zwrt/dl
-            zwrt/staging_dir/host
-            zwrt/staging_dir/hostpkg
-            zwrt/staging_dir/toolchain-*
-            zwrt/build_dir/host
-            zwrt/build_dir/toolchain-*
-            ~/.ccache
-          key: zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-${{ env.SHORT_SHA }}
+          key: zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-${{ github.run_id }}
           restore-keys: |
             zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-
+            zwrt-f7005tv3-
 
       - name: Update and install feeds
         working-directory: zwrt
         run: |
-          ./scripts/feeds update -a
+          for attempt in 1 2 3; do
+            if ./scripts/feeds update -a; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "ERROR: feeds update failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "feeds update failed (attempt $attempt), retrying in 15s..." >&2
+            rm -rf feeds
+            sleep 15
+          done
           ./scripts/feeds install -a
+
+      - name: Inject Modemlab overlay and strip router packages
+        run: |
+          mkdir -p \
+            zwrt/files/usr/bin \
+            zwrt/files/etc/init.d \
+            zwrt/files/etc/uci-defaults \
+            zwrt/files/lib/upgrade/keep.d
+
+          cp modemlab_bin/modemlab zwrt/files/usr/bin/modemlab
+          chmod 0755 zwrt/files/usr/bin/modemlab
+
+          tr -d '\r' < firmware/files/etc/init.d/modemlab > zwrt/files/etc/init.d/modemlab
+          tr -d '\r' < firmware/files/etc/uci-defaults/99-modemlab-pure-bridge > zwrt/files/etc/uci-defaults/99-modemlab-pure-bridge
+          tr -d '\r' < firmware/files/lib/upgrade/keep.d/modemlab > zwrt/files/lib/upgrade/keep.d/modemlab
+
+          chmod 0755 zwrt/files/etc/init.d/modemlab zwrt/files/etc/uci-defaults/99-modemlab-pure-bridge
+          chmod 0644 zwrt/files/lib/upgrade/keep.d/modemlab
+
+          sh -n zwrt/files/etc/init.d/modemlab
+          sh -n zwrt/files/etc/uci-defaults/99-modemlab-pure-bridge
+
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          pattern = re.compile(r'^(luci.*|uhttpd.*|rpcd.*|firewall4|dnsmasq.*|odhcp6c|odhcpd.*|ppp|ppp-mod-pppoe|default-settings.*)$')
+          targets = [
+              pathlib.Path('zwrt/target/linux/zte/image/pon-onus.mk'),
+              pathlib.Path('zwrt/target/linux/zte/zx279133/target.mk'),
+              pathlib.Path('zwrt/include/target.mk'),
+          ]
+
+          for path in targets:
+              if not path.is_file():
+                  print(f'ERROR: missing expected Makefile: {path}', file=sys.stderr)
+                  sys.exit(1)
+              lines = path.read_text(encoding='utf-8').splitlines(keepends=True)
+              out = []
+              removed = []
+
+              for raw in lines:
+                  nl = '\n' if raw.endswith('\n') else ''
+                  body = raw[:-1] if nl else raw
+                  stripped = body.lstrip()
+                  if stripped.startswith('#'):
+                      out.append(raw)
+                      continue
+
+                  cont = body.rstrip().endswith('\\')
+                  code = body.rstrip()[:-1] if cont else body
+                  indent_len = len(code) - len(code.lstrip(' \t'))
+                  indent = code[:indent_len]
+                  rest = code[indent_len:]
+
+                  m_assign = re.match(r'^([A-Za-z0-9_.-]+\s*(?::=|\+=|\?=|=)\s*)(.*)$', rest)
+                  if m_assign:
+                      prefix = m_assign.group(1)
+                      tokens = m_assign.group(2).split()
+                  else:
+                      prefix = ''
+                      tokens = rest.split()
+
+                  kept = []
+                  line_removed = False
+                  for tok in tokens:
+                      if pattern.match(tok):
+                          removed.append(tok)
+                          line_removed = True
+                      else:
+                          kept.append(tok)
+
+                  if not line_removed:
+                      out.append(raw)
+                      continue
+
+                  if kept or prefix:
+                      rebuilt = indent + prefix + ' '.join(kept)
+                      if cont:
+                          rebuilt = rebuilt.rstrip() + ' \\'
+                      out.append(rebuilt + nl)
+                  else:
+                      if not cont:
+                          for idx in range(len(out) - 1, -1, -1):
+                              prev_nl = '\n' if out[idx].endswith('\n') else ''
+                              prev_body = out[idx][:-1] if prev_nl else out[idx]
+                              if prev_body.strip() == '' or prev_body.lstrip().startswith('#'):
+                                  break
+                              if prev_body.rstrip().endswith('\\'):
+                                  out[idx] = prev_body.rstrip()[:-1].rstrip() + prev_nl
+                              break
+
+              for idx, line in enumerate(out):
+                  b = line.rstrip('\n')
+                  if b.lstrip().startswith('#'):
+                      continue
+                  if b.rstrip().endswith('\\'):
+                      nxt = out[idx + 1].rstrip('\n') if idx + 1 < len(out) else ''
+                      if nxt.strip() == '':
+                          print(f'ERROR: dangling line continuation in {path}:{idx + 1}: {b!r}', file=sys.stderr)
+                          sys.exit(1)
+
+              path.write_text(''.join(out), encoding='utf-8')
+              print(f'{path}: removed {len(removed)} token(s): {removed}')
+          PY
 
       - name: Configure zte_f7005tv3
         working-directory: zwrt
@@ -80,11 +229,68 @@ jobs:
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y
-          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          CONFIG_DEVEL=y
           CONFIG_CCACHE=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_PACKAGE_dropbear=y
+          CONFIG_PACKAGE_nftables-json=y
+          CONFIG_PACKAGE_kmod-nft-core=y
+          CONFIG_PACKAGE_ip-full=y
+          CONFIG_PACKAGE_ip-bridge=y
+          CONFIG_PACKAGE_zte-pon-tools=y
+          CONFIG_PACKAGE_zte-core=y
+          CONFIG_PACKAGE_zte-wan-ports=y
+          CONFIG_PACKAGE_kmod-zte-npu-pon=y
+          CONFIG_PACKAGE_kmod-zte-direct-ge=y
+          CONFIG_PACKAGE_mtd=y
+          CONFIG_PACKAGE_ubi-utils=y
+          CONFIG_PACKAGE_nand-utils=y
+          CONFIG_PACKAGE_ethtool=y
+          CONFIG_PACKAGE_cpufreq=y
+          # CONFIG_PACKAGE_luci is not set
+          # CONFIG_PACKAGE_luci-base is not set
+          # CONFIG_PACKAGE_luci-light is not set
+          # CONFIG_PACKAGE_luci-app-firewall is not set
+          # CONFIG_PACKAGE_luci-app-zte-pon is not set
+          # CONFIG_PACKAGE_luci-app-zte-sqm is not set
+          # CONFIG_PACKAGE_luci-app-cpufreq is not set
+          # CONFIG_PACKAGE_uhttpd is not set
+          # CONFIG_PACKAGE_rpcd is not set
+          # CONFIG_PACKAGE_firewall4 is not set
+          # CONFIG_PACKAGE_dnsmasq-full is not set
+          # CONFIG_PACKAGE_dnsmasq is not set
+          # CONFIG_PACKAGE_odhcp6c is not set
+          # CONFIG_PACKAGE_odhcpd-ipv6only is not set
+          # CONFIG_PACKAGE_ppp is not set
+          # CONFIG_PACKAGE_ppp-mod-pppoe is not set
+          # CONFIG_PACKAGE_default-settings is not set
+          # CONFIG_PACKAGE_default-settings-chn is not set
           EOF
           make defconfig
-          grep -E 'CONFIG_TARGET_zte|f7005tv3|luci-i18n-base-zh-cn|CONFIG_CCACHE' .config || true
+
+          echo "Checking forbidden router/LuCI packages..."
+          if grep -E '^CONFIG_PACKAGE_(luci|uhttpd|rpcd|firewall4|dnsmasq|odhcpd|odhcp6c|ppp|default-settings)(-[a-zA-Z0-9-]+)?=(y|m)$' .config; then
+            echo "ERROR: Forbidden router/LuCI package enabled in .config!" >&2
+            exit 1
+          fi
+
+          echo "Checking required pure-bridge packages..."
+          for req in \
+            CONFIG_CCACHE=y \
+            CONFIG_PACKAGE_dropbear=y \
+            CONFIG_PACKAGE_nftables-json=y \
+            CONFIG_PACKAGE_kmod-nft-core=y \
+            CONFIG_PACKAGE_ip-full=y \
+            CONFIG_PACKAGE_ip-bridge=y \
+            CONFIG_PACKAGE_zte-pon-tools=y \
+            CONFIG_PACKAGE_kmod-zte-npu-pon=y \
+            CONFIG_PACKAGE_kmod-zte-direct-ge=y; do
+            if ! grep -qxF "$req" .config; then
+              echo "ERROR: Missing required config line: $req" >&2
+              exit 1
+            fi
+          done
+          grep -E 'CONFIG_TARGET_zte|f7005tv3|CONFIG_CCACHE|CONFIG_PACKAGE_(dropbear|nftables-json|kmod-nft-core|ip-full|ip-bridge|zte-pon-tools|kmod-zte-npu-pon|kmod-zte-direct-ge)=' .config || true
 
       - name: Download source packages
         working-directory: zwrt
@@ -96,7 +302,10 @@ jobs:
         working-directory: zwrt
         run: |
           echo "CPU cores: $(nproc)"
+          CCACHE_DIR="$PWD/.ccache" ccache -z || true
           make -j$(nproc) || make -j1 V=s
+          echo "===== ccache stats ====="
+          CCACHE_DIR="$PWD/.ccache" ccache -s || true
 
       - name: Stage release files
         run: |
@@ -106,6 +315,8 @@ jobs:
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/
           cp "$TARGET_DIR"/*f7005tv3*sysupgrade*.bin release_out/
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/test.itb
+          cp modemlab_bin/mtd-env-tool-linux-arm64 release_out/
+          cp modemlab_bin/flash-console-windows-amd64.exe release_out/
           cd release_out
           sha256sum * > sha256sums.txt
           ls -lh
@@ -119,6 +330,7 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' && inputs.publish_release == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -129,7 +341,8 @@ jobs:
 
           - Upstream commit: ${COMMIT_MSG}
           - Target profile: \`zte_f7005tv3\` (ZTE ZXHN F7005TV3, HW V3.1, vid=4)
-          - Extra packages: \`luci-i18n-base-zh-cn\`
+          - Mode: Slim pure-bridge firmware with embedded \`Modemlab\` (\`:80\`) and \`dropbear\`
+          - Stripped packages: \`LuCI\`, \`uhttpd\`, \`rpcd\`, \`firewall4\`, \`dnsmasq\`, \`odhcpd\`, \`ppp\`
 
           ### SHA256
           \`\`\`text

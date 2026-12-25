@@ -1,0 +1,80 @@
+#!/bin/sh
+
+# Enable Modemlab console autostart
+[ -x /etc/init.d/modemlab ] && /etc/init.d/modemlab enable
+[ -x /etc/init.d/iptv-mcast-iso ] && /etc/init.d/iptv-mcast-iso enable
+
+# Ensure Dropbear anti-lockout defaults
+DROPBEAR_CHANGED=0
+if uci -q get dropbear.main >/dev/null 2>&1; then
+	DB_SEC="main"
+elif uci -q get dropbear.@dropbear[0] >/dev/null 2>&1; then
+	DB_SEC="@dropbear[0]"
+else
+	uci set dropbear.main=dropbear
+	DB_SEC="main"
+	DROPBEAR_CHANGED=1
+fi
+
+if [ "$(uci -q get "dropbear.${DB_SEC}.enable")" != "1" ]; then
+	uci set "dropbear.${DB_SEC}.enable=1"
+	DROPBEAR_CHANGED=1
+fi
+if [ -z "$(uci -q get "dropbear.${DB_SEC}.Port")" ]; then
+	uci set "dropbear.${DB_SEC}.Port=22"
+	DROPBEAR_CHANGED=1
+fi
+if [ -z "$(uci -q get "dropbear.${DB_SEC}.Interface")" ]; then
+	uci set "dropbear.${DB_SEC}.Interface=lan"
+	DROPBEAR_CHANGED=1
+fi
+[ "$DROPBEAR_CHANGED" -eq 1 ] && uci commit dropbear
+
+# Clean up unused router WAN sections without touching br-lan, br-iptv, or pon devices
+NET_CHANGED=0
+for s in wan wan6; do
+	if uci -q get "network.$s" >/dev/null 2>&1; then
+		proto="$(uci -q get "network.$s.proto")"
+		case "$proto" in
+			dhcp|dhcpv6|pppoe)
+				uci -q delete "network.$s"
+				NET_CHANGED=1
+				;;
+		esac
+	fi
+done
+
+if ! uci -q get network.lan >/dev/null 2>&1; then
+	uci set network.lan=interface
+	NET_CHANGED=1
+fi
+if [ "$(uci -q get network.lan.proto)" != "static" ]; then
+	uci set network.lan.proto='static'
+	NET_CHANGED=1
+fi
+if [ -z "$(uci -q get network.lan.device)" ]; then
+	uci set network.lan.device='br-lan'
+	NET_CHANGED=1
+fi
+if [ -z "$(uci -q get network.lan.ipaddr)" ]; then
+	uci set network.lan.ipaddr='192.168.1.1'
+	if [ -z "$(uci -q get network.lan.netmask)" ]; then
+		uci set network.lan.netmask='255.255.255.0'
+	fi
+	NET_CHANGED=1
+fi
+[ "$NET_CHANGED" -eq 1 ] && uci commit network
+
+# Ensure default timezone
+SYS_CHANGED=0
+if [ -z "$(uci -q get system.@system[0].zonename)" ]; then
+	uci set system.@system[0].zonename='Asia/Shanghai'
+	SYS_CHANGED=1
+fi
+if [ -z "$(uci -q get system.@system[0].timezone)" ]; then
+	uci set system.@system[0].timezone='CST-8'
+	SYS_CHANGED=1
+fi
+[ "$SYS_CHANGED" -eq 1 ] && uci commit system
+
+exit 0

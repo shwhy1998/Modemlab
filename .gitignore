@@ -1,0 +1,12 @@
+dist/
+*.exe
+*.bin
+*.itb
+/modemlab
+/modemlab-*
+.DS_Store
+/mtd-env-tool
+/mtd-env-tool-*
+/flash-console
+/flash-console-*
+/gen-env
