@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout Modemlab
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -97,7 +99,18 @@ jobs:
       - name: Update and install feeds
         working-directory: zwrt
         run: |
-          ./scripts/feeds update -a
+          for attempt in 1 2 3; do
+            if ./scripts/feeds update -a; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "ERROR: feeds update failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "feeds update failed (attempt $attempt), retrying in 15s..." >&2
+            rm -rf feeds
+            sleep 15
+          done
           ./scripts/feeds install -a
 
       - name: Inject Modemlab overlay and strip router packages
