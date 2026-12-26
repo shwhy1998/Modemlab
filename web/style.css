@@ -379,6 +379,7 @@ html[data-theme-pref="dark"] .theme-opt[data-theme-pref="dark"] {
   padding: 20px 24px 24px;
   flex: 1;
   width: 100%;
+  min-width: 0;
   margin: 0 auto;
 }
 
@@ -1202,59 +1203,35 @@ html[data-tab="system"] #tab-system { display: block; }
 .setting-ctrl-ntp .ctrl-input { flex: 1; min-width: 0; }
 .setting-ctrl-ntp .btn { flex-shrink: 0; padding: 6px 12px; }
 
-/* Tab 5: Diagnostics & Logs (4-Card Summary + Two-Tier Toolbar + Flat Bento Workspace) */
+/* Tab 5: Diagnostics & Logs (Frameless Topbar + Hairline Typography + Flat Bento) */
+#tab-diag .mono,
+#tab-diag .tabular {
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
 .diag-layout {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-.diag-stat {
-  appearance: none;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-.diag-stat:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-alt);
-}
-.diag-stat.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.diag-stat:focus-visible {
-  outline: 2px solid var(--accent-soft);
-  outline-offset: 2px;
-  border-color: var(--accent);
+  gap: 16px;
 }
 
-.diag-toolbar {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.diag-bar-top {
+.diag-topbar {
   display: flex;
   align-items: stretch;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 16px;
   border-bottom: 1px solid var(--border);
-  min-height: 46px;
+  flex-shrink: 0;
 }
 .diag-tabs {
   display: flex;
   align-items: stretch;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
-  max-width: 100%;
   overflow-x: auto;
   flex-wrap: nowrap;
   scrollbar-width: thin;
+  margin-bottom: -1px;
 }
 .diag-tab {
   appearance: none;
@@ -1265,79 +1242,41 @@ html[data-tab="system"] #tab-system { display: block; }
   font: inherit;
   font-size: 13px;
   font-weight: 500;
-  padding: 11px 12px 9px;
+  padding: 8px 12px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
   transition: color 0.15s ease, border-color 0.15s ease;
 }
-.diag-tab:hover { color: var(--ink); }
 .diag-tab.is-on {
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 500;
   border-bottom-color: var(--accent);
+  text-shadow: 0 0 0.01px currentColor;
 }
-.diag-bar-actions {
+.diag-topbar-right {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 8px;
+}
+.diag-live-hint {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
-  padding: 6px 0;
-}
-
-.diag-bar-sub {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 16px;
-  background: var(--surface-alt);
-  flex-wrap: wrap;
-  min-height: 42px;
-}
-.diag-sub-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  min-width: 0;
-  flex: 1;
-}
-.diag-stamp {
-  margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
-.diag-sub-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.diag-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
   flex-shrink: 0;
 }
 
-.diag-filter-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  width: auto;
-}
-.diag-select {
-  width: auto;
-  min-width: 120px;
-  padding: 5px 10px;
-  font-size: 12px;
-}
-.diag-search {
-  flex: 1;
-  min-width: 180px;
-  max-width: 340px;
-  padding: 5px 10px;
-  font-size: 12px;
-}
 .diag-chk {
   display: inline-flex;
   align-items: center;
@@ -1352,41 +1291,218 @@ html[data-tab="system"] #tab-system { display: block; }
 
 .diag-rich {
   flex: 1;
-  min-height: 220px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   overflow: auto;
 }
 .diag-bento {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
   align-items: stretch;
   flex-shrink: 0;
 }
+.diag-bento-pon,
+.diag-bento-iptv,
+.diag-bento-net { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .diag-card {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-.diag-card .card-head { margin-bottom: 2px; }
-.diag-kv-grid.diag-kv-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.diag-log-card { flex: 1; min-height: 260px; }
-.diag-section {
-  flex-shrink: 0;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
+  gap: 12px;
   border-radius: 8px;
-  padding: 10px 12px;
 }
-.diag-section-title {
+.diag-card .card-head { margin-bottom: 0; }
+.diag-kv-grid.diag-kv-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.diag-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.diag-metric-strip.is-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.diag-metric-cell {
+  padding: 12px 16px;
+  background: var(--inset);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.diag-metric-k {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diag-metric-v {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diag-metric-v.is-ok { color: var(--ok); }
+.diag-metric-v.is-warn { color: var(--warn); }
+.diag-metric-v.is-err { color: var(--danger); }
+
+.diag-substats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.diag-substats b {
+  color: var(--ink);
+  font-weight: 600;
+  margin-left: 4px;
+}
+
+.diag-kv-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 24px;
+}
+.diag-kv-list.is-single { grid-template-columns: 1fr; }
+.diag-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.diag-kv-list.is-single .diag-kv-row:last-child { border-bottom: none; }
+.diag-kv-list:not(.is-single) .diag-kv-row:nth-last-child(1),
+.diag-kv-list:not(.is-single) .diag-kv-row:nth-last-child(2):nth-child(odd) {
+  border-bottom: none;
+}
+.diag-kv-k {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.diag-kv-v {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
-  margin-bottom: 6px;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
+.diag-kv-v.is-ok { color: var(--ok); }
+.diag-kv-v.is-warn { color: var(--warn); }
+.diag-kv-v.is-err { color: var(--danger); }
+.diag-kv-v .diag-status-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+  color: inherit;
+}
+.diag-kv-v .diag-status-inline .diag-dot { margin-right: 0; }
+
+.diag-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+.diag-dot.is-ok { background: var(--ok); }
+.diag-dot.is-warn { background: var(--warn); }
+.diag-dot.is-err { background: var(--danger); }
+
+.diag-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.diag-check-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--inset);
+  font-size: 12px;
+}
+.diag-check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.diag-check-item b { color: var(--ink); font-weight: 600; }
+.diag-check-item .diag-dot { margin-right: 1px; }
+
+.diag-card-note {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.diag-log-card {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+.diag-card .diag-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+.diag-log-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#logLevelSeg .seg-btn {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+#logSearch.diag-search {
+  width: 220px;
+  min-width: 160px;
+  max-width: 260px;
+  padding: 5px 10px;
+  height: 30px;
+  font-size: 12px;
+}
+
 .diag-chips {
   flex-shrink: 0;
   display: flex;
@@ -1446,6 +1562,16 @@ html[data-tab="system"] #tab-system { display: block; }
   max-height: 285px;
   margin-top: 6px;
 }
+.diag-table-wrap.diag-table-flush {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  margin: 0 -2px;
+}
+.diag-table-wrap.diag-table-flush th {
+  background: transparent;
+  border-bottom: 1px solid var(--border-strong);
+}
 .diag-table {
   width: 100%;
   border-collapse: collapse;
@@ -1453,10 +1579,13 @@ html[data-tab="system"] #tab-system { display: block; }
 }
 .diag-table th,
 .diag-table td {
-  padding: 7px 10px;
+  padding: 8px 12px;
   text-align: left;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
+}
+.diag-table tbody tr td {
+  transition: background-color 80ms ease-out;
 }
 .diag-table tbody tr:last-child td { border-bottom: none; }
 .diag-table th {
@@ -1468,7 +1597,10 @@ html[data-tab="system"] #tab-system { display: block; }
   font-weight: 600;
   white-space: nowrap;
 }
-.diag-table tbody tr:hover td { background: var(--inset); }
+.diag-num { text-align: right !important; font-variant-numeric: tabular-nums; }
+.diag-table td.diag-num + td,
+.diag-table th.diag-num + th { padding-left: 16px; }
+.diag-warn-text { color: var(--warn); font-weight: 600; }
 .diag-muted-cell { color: var(--muted); word-break: break-word; }
 .diag-empty,
 .diag-empty-cell {
@@ -1487,25 +1619,79 @@ html[data-tab="system"] #tab-system { display: block; }
   border: 1px solid var(--border);
 }
 
+.diag-log-card .diag-log-viewport {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: calc(100vh - 224px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+}
+.diag-log-viewport th {
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.diag-tab:focus-visible,
+#logLevelSeg .seg-btn:focus-visible,
+#btnRefreshDiag:focus-visible,
+#diagCapture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+#btnRefreshDiag:active:not(:disabled),
+#diagCapture:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (hover: none) {
+  #tab-diag .btn-ghost:hover:not(:disabled) { background: var(--surface); }
+}
+@media (hover: hover) and (pointer: fine) {
+  .diag-tab:hover { color: var(--ink); }
+  .diag-table tbody tr:hover td { background: var(--inset); }
+  #tab-diag #btnRefreshDiag:hover:not(:disabled),
+  #tab-diag #diagCapture:hover:not(:disabled) { background: var(--inset); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #tab-diag * { transition: none !important; }
+}
+.log-table .log-col-time { width: 128px; }
+.log-table .log-col-lvl { width: 82px; }
+.log-table .log-col-mod { width: 140px; }
 .log-table .log-time { white-space: nowrap; color: var(--muted); }
 .log-table .log-mod { white-space: nowrap; color: var(--ink); }
 .log-table .log-msg { word-break: break-word; white-space: pre-wrap; }
-.log-lvl {
-  display: inline-block;
-  min-width: 52px;
-  text-align: center;
-  padding: 1px 7px;
-  border-radius: 99px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: lowercase;
+.log-lvl-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
 }
-.log-lvl.is-err { background: var(--danger-soft); color: var(--danger); }
-.log-lvl.is-warn { background: var(--warn-soft); color: var(--warn); }
-.log-lvl.is-notice { background: var(--accent-soft); color: var(--accent); }
-.log-lvl.is-info { background: var(--inset); color: var(--muted); }
+.log-lvl-tag .diag-dot { margin-right: 0; }
+.log-lvl-tag.is-err { color: var(--danger); }
+.log-lvl-tag.is-err .diag-dot { background: var(--danger); }
+.log-lvl-tag.is-warn { color: var(--warn); }
+.log-lvl-tag.is-warn .diag-dot { background: var(--warn); }
+.log-lvl-tag.is-notice { color: var(--accent); }
+.log-lvl-tag.is-notice .diag-dot { background: var(--accent); }
+.diag-log-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-top: 2px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
 
-.plan-box, .diag-viewer {
+.plan-box {
   margin: 12px 0 0;
   padding: 14px 16px;
   background: var(--code-bg);
@@ -1518,7 +1704,6 @@ html[data-tab="system"] #tab-system { display: block; }
   overflow: auto;
   white-space: pre-wrap;
 }
-.diag-viewer { margin-top: 0; flex: 1; min-height: 220px; }
 
 .modal-backdrop {
   position: fixed;
@@ -1604,7 +1789,8 @@ html[data-tab="system"] #tab-system { display: block; }
 
 @media (max-width: 1080px) {
   .kpi-row, .pon-mode-row { grid-template-columns: repeat(2, 1fr); }
-  .dash-grid, .bento-2, .bento-main-side, .bento-side-main, .diag-bento { grid-template-columns: 1fr; }
+  .dash-grid, .bento-2, .bento-main-side, .bento-side-main,
+  .diag-bento, .diag-bento-pon, .diag-bento-iptv, .diag-bento-net { grid-template-columns: 1fr; }
   .reg-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reg-arrow { display: none; }
 }
@@ -1636,11 +1822,23 @@ html[data-tab="system"] #tab-system { display: block; }
 
 @media (max-width: 760px) {
   .diag-kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .diag-bar-top { flex-direction: column; align-items: stretch; padding: 0 12px; gap: 0; }
-  .diag-tabs { width: 100%; border-bottom: 1px solid var(--border); }
-  .diag-bar-actions { justify-content: flex-end; padding: 8px 0; flex-wrap: wrap; }
-  .diag-bar-sub { padding: 8px 12px; gap: 8px; }
-  .diag-sub-right { width: 100%; justify-content: flex-start; }
+  .diag-topbar-right .diag-live-hint { display: none; }
+  .diag-topbar-right { padding-bottom: 4px; }
+  .diag-tabs { flex: 1; min-width: 0; }
+  .diag-tab { padding: 8px 12px; }
+  .diag-kv-list { grid-template-columns: 1fr; }
+  .diag-kv-list:not(.is-single) .diag-kv-row:nth-last-child(2):nth-child(odd) {
+    border-bottom: 1px solid var(--border);
+  }
+  .diag-kv-list .diag-kv-row:last-child { border-bottom: none; }
+  .diag-metric-strip,
+  .diag-metric-strip.is-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .diag-log-card .diag-log-viewport { max-height: 60vh; }
+  .diag-log-controls { width: 100%; }
+  #logSearch.diag-search { width: auto; flex: 1; min-width: 120px; max-width: none; }
+  .log-table .log-col-time,
+  .log-table .log-col-lvl,
+  .log-table .log-col-mod { width: auto; }
   .app-shell { flex-direction: column; }
   .sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
   .sb-nav { flex-direction: row; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; padding-bottom: 4px; }
@@ -1649,7 +1847,6 @@ html[data-tab="system"] #tab-system { display: block; }
   .sb-footer { flex-direction: row; align-items: center; justify-content: space-between; }
   .reg-pipeline { grid-template-columns: 1fr; }
   .kpi-row, .pon-mode-row { grid-template-columns: 1fr; }
-  .diag-summary-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .setting-row { flex-direction: column; align-items: stretch; gap: 8px; }
   .setting-ctrl { width: 100%; }
   .flow-diagram { grid-template-columns: 1fr; }
@@ -1658,7 +1855,6 @@ html[data-tab="system"] #tab-system { display: block; }
 }
 
 @media (max-width: 480px) {
-  .diag-summary-row { grid-template-columns: 1fr; }
   .port-bay { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -1672,6 +1868,8 @@ html[data-tab="system"] #tab-system { display: block; }
 
   .main-content {
     flex: 1;
+    min-width: 0;
+    width: 100%;
     min-height: 0;
     padding: 16px 24px 18px;
     overflow-y: auto;
@@ -1795,14 +1993,14 @@ html[data-tab="system"] #tab-system { display: block; }
   #tab-diag .diag-layout {
     flex: 1;
     min-height: 0;
-    gap: 14px;
+    width: 100%;
+    padding-top: 0;
+    gap: 16px;
   }
-  #tab-security .pon-mode-row,
-  #tab-diag .diag-summary-row {
+  #tab-security .pon-mode-row {
     flex-shrink: 0;
   }
-  #tab-security .stat-card,
-  #tab-diag .stat-card {
+  #tab-security .stat-card {
     min-height: 98px;
     padding: 14px 18px;
   }
@@ -1844,10 +2042,47 @@ html[data-tab="system"] #tab-system { display: block; }
     white-space: pre;
     overflow-x: auto;
   }
-  #tab-diag .diag-rich,
-  #tab-diag .diag-viewer {
+  #tab-diag .diag-rich {
     flex: 1;
     min-height: 0;
+    width: 100%;
+    padding-top: clamp(0px, calc((100vh - 780px) * 0.24), 36px);
+    gap: clamp(16px, calc(16px + (100vh - 780px) * 0.06), 24px);
     overflow-y: auto;
+  }
+  #tab-diag .diag-bento,
+  #tab-diag .diag-bento-pon,
+  #tab-diag .diag-bento-iptv,
+  #tab-diag .diag-bento-net {
+    gap: 16px;
+  }
+  #tab-diag .diag-card {
+    padding: clamp(16px, calc(16px + (100vh - 780px) * 0.03), 20px) 20px;
+    gap: clamp(12px, calc(12px + (100vh - 780px) * 0.03), 16px);
+    border-radius: 8px;
+  }
+  #tab-diag .diag-kv-row {
+    padding: clamp(8px, calc(8px + (100vh - 780px) * 0.015), 10px) 0;
+  }
+  #tab-diag .diag-table th,
+  #tab-diag .diag-table td {
+    padding: 8px 12px;
+  }
+  #tab-diag .onu-trend-col svg {
+    height: clamp(48px, calc(48px + (100vh - 780px) * 0.12), 64px);
+  }
+  #tab-diag .diag-log-card {
+    margin-top: clamp(0px, calc((100vh - 780px) * 0.24), 36px);
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    width: 100%;
+    overflow: hidden;
+  }
+  #tab-diag .diag-log-card .diag-log-viewport {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
   }
 }

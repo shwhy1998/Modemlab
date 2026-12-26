@@ -1,27 +1,75 @@
-.diag-card .diag-section-title,
-.onu-reading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.diag-card .diag-table-wrap {
-  min-width: 0;
-  min-height: 0;
-  max-height: 285px;
-}
-.diag-card .diag-table td { white-space: nowrap; }
-.diag-card .diag-table td:last-child { white-space: normal; overflow-wrap: anywhere; }
 .onu-trends {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  min-width: 0;
+}
+.onu-trend-col {
+  padding: 0 16px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   min-width: 0;
 }
-.onu-trends > .diag-kv { min-width: 0; overflow: hidden; }
-.onu-trends svg { display: block; width: 100%; max-width: 100%; height: 48px; }
+.onu-trend-col:first-child { padding-left: 0; }
+.onu-trend-col:last-child { padding-right: 0; border-right: none; }
+
+.onu-reading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.onu-val {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.onu-unit {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 3px;
+}
+.onu-range {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.onu-trend-col svg {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 48px;
+}
+
+.diag-card:not(.diag-log-card) .diag-table-wrap {
+  min-width: 0;
+  min-height: 0;
+  max-height: 280px;
+}
+.diag-card .diag-table td { white-space: nowrap; }
+.diag-card .diag-table td:last-child { white-space: normal; overflow-wrap: anywhere; }
+
 @media (max-width: 760px) {
-  .onu-trends { grid-template-columns: 1fr; }
-  .diag-card .diag-table td:last-child { min-width: 100px; }
+  .onu-trends {
+    grid-template-columns: 1fr;
+    padding-top: 4px;
+  }
+  .onu-trend-col {
+    padding: 12px 0;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .onu-trend-col:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
 }

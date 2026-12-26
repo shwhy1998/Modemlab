@@ -6,7 +6,8 @@
   let toastTimer = null;
   let diagData = { pon_raw: "", ppu_raw: "", net_raw: "", log_raw: "" };
   let activeDiagTab = "pon";
-  let diagViewMode = "readable";
+  let netShowAll = false;
+  let logLevel = "all";
   let selectedFwFile = null;
   let verifiedFwSha256 = "";
   let isMockMode = false;
@@ -1677,24 +1678,39 @@
     return opts.unit ? `${s} ${opts.unit}` : s;
   }
 
+  function diagDot(tone) {
+    return `<i class="diag-dot${tone ? ` is-${tone}` : ""}" aria-hidden="true"></i>`;
+  }
+
+  function diagMetricStrip(items, extraCls = "") {
+    const stripCls = extraCls ? `diag-metric-strip ${extraCls}` : "diag-metric-strip";
+    return `<div class="${stripCls}">${items.map((it) => {
+      const [k, v, tone, withDot] = Array.isArray(it) ? it : [it.k, it.v, it.tone, it.dot];
+      const cls = tone ? ` is-${tone}` : "";
+      return `<div class="diag-metric-cell"><span class="diag-metric-k">${esc(k)}</span><span class="diag-metric-v${cls}">${withDot ? diagDot(tone) : ""}${esc(v)}</span></div>`;
+    }).join("")}</div>`;
+  }
+
+  function diagKvList(items, single = false) {
+    return `<div class="diag-kv-list${single ? " is-single" : ""}">${items.map((it) => {
+      const [k, v, tone, withDot] = Array.isArray(it) ? it : [it.k, it.v, it.tone, it.dot];
+      const cls = tone ? ` is-${tone}` : "";
+      const valHtml = withDot ? `<span class="diag-status-inline">${diagDot(tone)}${esc(v)}</span>` : esc(v);
+      return `<div class="diag-kv-row"><span class="diag-kv-k">${esc(k)}</span><span class="diag-kv-v${cls}">${valHtml}</span></div>`;
+    }).join("")}</div>`;
+  }
+
   function renderDiagCard(title, body, opts = {}) {
     const cls = opts.cls ? ` ${opts.cls}` : "";
     const right = opts.right || "";
-    return `<article class="card diag-card${cls}"><div class="card-head"><h2>${esc(title)}</h2>${right}</div>${body}</article>`;
-  }
-
-  function renderKvGrid2(items) {
-    const cells = items.map((it) => {
-      const toneCls = it.tone ? ` is-${it.tone}` : "";
-      return `<div class="diag-kv"><span class="diag-k">${esc(it.k)}</span><span class="diag-v mono${toneCls}">${esc(it.v)}</span></div>`;
-    }).join("");
-    return `<div class="diag-kv-grid diag-kv-2">${cells}</div>`;
+    const headLeft = opts.sub ? `<div><h2>${esc(title)}</h2><p class="sub-note">${esc(opts.sub)}</p></div>` : `<h2>${esc(title)}</h2>`;
+    return `<article class="card diag-card${cls}"><div class="card-head">${headLeft}${right}</div>${body}</article>`;
   }
 
   function renderDiagPonDetail(raw) {
     const { obj } = parsePonJson(raw);
     if (!obj || typeof obj !== "object") {
-      return renderDiagCard("光模块 DDM 与硬件校准", `<div class="diag-empty">${raw ? "光口驱动输出不是 JSON，请切换「原始输出」查看完整内容。" : "暂无光口驱动输出"}</div>`);
+      return renderDiagCard("光模块 DDM 与链路状态", `<div class="diag-empty">${raw ? "光口驱动输出不是有效的 JSON。" : "暂无光口驱动输出"}</div>`);
     }
     const onuStateRaw = pickDiagVal(obj, ["driver.onu_state", "link_state"]);
     const onuStateStr = String(onuStateRaw || "");
@@ -1709,23 +1725,38 @@
     const calibStatus = calibStatusRaw === "already_calibrated" ? "已校准" : fmtDiagVal(calibStatusRaw);
     const hwModel = pickDiagVal(obj, ["factory.model", "mtd.model"]);
     const hwVer = pickDiagVal(obj, ["factory.hw_ver", "mtd.hw_ver"]);
-    const modelStr = hwModel ? (hwVer ? `${hwModel} (${hwVer})` : String(hwModel)) : (hwVer ? String(hwVer) : "--");
+    const modelStr = hwModel ? (hwVer ? `${hwModel} (${hwVer})` : String(hwModel)) : (hwVer ? String(hwVer) : "");
     const paramPart = pickDiagVal(obj, ["factory.param_partition", "mtd.param_partition"]);
 
-    return renderDiagCard("光模块 DDM 与硬件校准", renderKvGrid2([
+    const ddmTone = ddmValid === true ? "ok" : (ddmValid === false ? "warn" : "");
+    const ddmLabel = ddmValid === true ? "DDM 有效" : (ddmValid === false ? "DDM 无效" : "DDM 未知");
+    const ddmStatus = `<span class="diag-status-inline">${diagDot(ddmTone)}${esc(ddmLabel)}</span>`;
+
+    const stripHtml = diagMetricStrip([
       { k: "制式", v: fmtDiagVal(pickDiagVal(obj, ["driver.mode", "mode"])) },
-      { k: "ONU 状态", v: fmtDiagVal(onuStateRaw), tone: onuUp ? "ok" : "" },
-      { k: "初始化阶段", v: fmtDiagVal(pickDiagVal(obj, ["driver.init_stage", "init_stage"])) },
-      { k: "TX 使能", v: fmtDiagVal(txEnabled) },
-      { k: "RX LOS", v: fmtDiagVal(rxLos), tone: (rxLos === true || rxLos === 1) ? "err" : ((rxLos === false || rxLos === 0) ? "ok" : "") },
       { k: "供电电压", v: fmtDiagVal(vccV, { unit: "V", digits: 3 }) },
       { k: "激光偏置", v: fmtDiagVal(biasMa, { unit: "mA", digits: 2 }) },
-      { k: "校准芯片", v: fmtDiagVal(calibChip) },
       { k: "校准状态", v: calibStatus },
-      { k: "DDM 有效", v: fmtDiagVal(ddmValid), tone: ddmValid === true ? "ok" : (ddmValid === false ? "warn" : "") },
-      { k: "硬件型号", v: modelStr },
-      { k: "参数分区", v: fmtDiagVal(paramPart) },
-    ]));
+    ]);
+
+    const items = [
+      { k: "ONU 状态", v: fmtDiagVal(onuStateRaw), tone: onuUp ? "ok" : "", dot: true },
+      { k: "初始化阶段", v: fmtDiagVal(pickDiagVal(obj, ["driver.init_stage", "init_stage"])) },
+      { k: "TX 使能", v: fmtDiagVal(txEnabled) },
+      { k: "RX LOS", v: fmtDiagVal(rxLos), tone: (rxLos === true || rxLos === 1) ? "err" : ((rxLos === false || rxLos === 0) ? "ok" : ""), dot: true },
+    ];
+    if (calibChip !== undefined && String(calibChip).trim() !== "" && String(calibChip).trim() !== "--") {
+      items.push({ k: "校准芯片", v: fmtDiagVal(calibChip) });
+    }
+    if (modelStr && modelStr.trim() !== "--") {
+      items.push({ k: "硬件型号", v: modelStr });
+    }
+    if (paramPart !== undefined && String(paramPart).trim() !== "" && String(paramPart).trim() !== "--") {
+      items.push({ k: "参数分区", v: fmtDiagVal(paramPart) });
+    }
+
+    const noteHtml = '<div class="diag-card-note">DDM 数据由光模块实时上报，供电或偏置异常时优先排查光模块与光纤接头。</div>';
+    return renderDiagCard("光模块 DDM 与链路状态", stripHtml + diagKvList(items, true) + noteHtml, { right: ddmStatus });
   }
 
   function extractDevVid(dev) {
@@ -1795,21 +1826,33 @@
     if (!raw || !String(raw).trim()) return renderDiagCard("PPU 硬件卸载表", '<div class="diag-empty">暂无 PPU 卸载表输出</div>');
     const { summary, slots, puntEntries, sawPunt } = parsePPURaw(raw);
 
-    const boolPill = (v) => v === "1" || v === "true" || v === "Y";
-    const ovfVal = summary.ovf ?? "0";
-    const ovfWarn = Number(summary.ovf) > 0 || Number(summary.ut_slots_full) > 0 || Number(summary.tag_slots_full) > 0;
-    const chips = [
-      { k: "PPU", v: summary.ppu_armed !== undefined ? (boolPill(summary.ppu_armed) ? "已就绪" : "未就绪") : "--", cls: boolPill(summary.ppu_armed) ? "is-ok" : "is-warn" },
-      { k: "D13U", v: summary.d13u_armed !== undefined ? (boolPill(summary.d13u_armed) ? "已就绪" : "未就绪") : "--", cls: boolPill(summary.d13u_armed) ? "is-ok" : "" },
-      { k: "VID Key", v: summary.vid_key_active !== undefined ? (boolPill(summary.vid_key_active) ? "激活" : "未激活") : "--", cls: boolPill(summary.vid_key_active) ? "is-ok" : "" },
-      { k: "活跃槽位", v: `${summary.active_count ?? slots.length} / ${summary.pon_active_count ?? "--"}`, cls: "" },
-      { k: "FDB 硬件/缓存", v: `${summary.fdb_hw ?? "--"} / ${summary.fdb_cache ?? "--"}`, cls: "" },
-      { k: "溢出", v: ovfVal, cls: ovfWarn ? "is-warn" : (ovfVal === "0" ? "is-ok" : "") },
-      { k: "ovf_pc", v: summary.ovf_pc ?? "0", cls: "" },
+    const boolFlag = (v) => v === "1" || v === "true" || v === "Y";
+    const hasPpuArmed = summary.ppu_armed !== undefined;
+    const ppuArmed = hasPpuArmed && boolFlag(summary.ppu_armed);
+    const ppuTone = !hasPpuArmed ? "" : (ppuArmed ? "ok" : "warn");
+    const ppuLabel = !hasPpuArmed ? "状态未知" : (ppuArmed ? "硬件加速就绪" : "未就绪");
+    const ppuRight = `<span class="diag-status-inline">${diagDot(ppuTone)}${ppuLabel}</span>`;
+
+    const flagDefs = [
+      ["PPU", summary.ppu_armed],
+      ["D13U", summary.d13u_armed],
+      ["VID", summary.vid_key_active],
     ];
-    const chipsHtml = `<div class="diag-chips">${chips.map((c) => `<span class="diag-chip ${c.cls}">${esc(c.k)} <b>${esc(c.v)}</b></span>`).join("")}</div>`;
+    const hasAnyFlag = flagDefs.some(([, v]) => v !== undefined);
+    const enabledFlags = flagDefs.filter(([, v]) => boolFlag(v)).map(([k]) => k);
+    const engineStr = !hasAnyFlag ? "--" : (enabledFlags.length ? enabledFlags.join(" · ") : "未启用");
+
+    const ovfVal = summary.ovf ?? "0";
+    const ovfWarn = Number(summary.ovf) > 0 || Number(summary.ut_slots_full) > 0 || Number(summary.tag_slots_full) > 0 || Number(summary.ovf_pc) > 0;
+    const stripHtml = diagMetricStrip([
+      { k: "引擎特性", v: engineStr },
+      { k: "活跃槽位", v: `${summary.active_count ?? slots.length}（PON ${summary.pon_active_count ?? "--"}）` },
+      { k: "FDB 硬件 / 缓存", v: `${summary.fdb_hw ?? "--"} / ${summary.fdb_cache ?? "--"}` },
+      { k: "溢出 / ovf_pc", v: `${ovfVal} / ${summary.ovf_pc ?? "0"}`, tone: ovfWarn ? "warn" : "" },
+    ]);
 
     const cleanVid = (v) => (!v || v === "-" || v === "0") ? "" : String(v);
+    const mutedCls = (v) => (!v || v === "-") ? " diag-muted-cell" : "";
     const rowsHtml = slots.length ? slots.map((s) => {
       const uniV = cleanVid(s.uniVid) || cleanVid(extractDevVid(s.pon));
       const mcV = cleanVid(s.mcVid) || cleanVid(extractDevVid(s.mcast));
@@ -1819,26 +1862,30 @@
         const left = mcV ? `${uniV || "无标签"} / 组播 ${mcV}` : (uniV || "无标签");
         vlanText = `${left} → ${lanV || "无标签"}`;
       }
+      const brCell = (!s.br || s.br === "-")
+        ? '<td class="mono diag-muted-cell">-</td>'
+        : `<td class="mono"><strong>${esc(s.br)}</strong></td>`;
+      const modeHtml = `<span class="diag-status-inline${s.mode ? "" : " diag-muted-cell"}">${diagDot(s.mode ? "ok" : "")}${esc(s.mode || "-")}</span>`;
       return `<tr>
         <td class="mono">slot[${esc(s.idx)}]</td>
-        <td class="mono"><strong>${esc(s.br || "-")}</strong></td>
-        <td><span class="pill ${s.mode ? "ok" : ""}">${esc(s.mode || "-")}</span></td>
-        <td class="mono">${esc(s.pon || "-")}</td>
-        <td class="mono">${esc(s.mcast || "-")}</td>
-        <td class="mono">${esc(s.lan || "-")}</td>
+        ${brCell}
+        <td>${modeHtml}</td>
+        <td class="mono${mutedCls(s.pon)}">${esc(s.pon || "-")}</td>
+        <td class="mono${mutedCls(s.mcast)}">${esc(s.mcast || "-")}</td>
+        <td class="mono${mutedCls(s.lan)}">${esc(s.lan || "-")}</td>
         <td class="mono">${esc(vlanText)}</td>
-        <td class="mono">${esc(`${s.fdbHw}/${s.fdbSw}`)}</td>
+        <td class="mono diag-num">${esc(`${s.fdbHw}/${s.fdbSw}`)}</td>
       </tr>`;
     }).join("") : `<tr><td colspan="8" class="diag-empty-cell">暂无活跃槽位</td></tr>`;
 
     let puntHtml = "";
     if (sawPunt) {
       puntHtml = puntEntries.length
-        ? `<div class="diag-k">软路径上送（非零）</div><div class="diag-chips">${puntEntries.map((p) => `<span class="pill warn mono">${esc(p)}</span>`).join("")}</div>`
-        : `<div class="diag-punt-quiet">软路径上送 punt[0..3] 均为 0</div>`;
+        ? `<div class="diag-card-note diag-warn-text">软路径上送（非零）：${esc(puntEntries.join(" · "))}</div>`
+        : `<div class="diag-card-note">软路径上送 punt[0..3] 均为 0</div>`;
     }
 
-    return renderDiagCard("PPU 硬件卸载表", `${chipsHtml}<div class="diag-table-wrap"><table class="diag-table"><thead><tr><th>槽位</th><th>网桥</th><th>模式</th><th>PON 入站</th><th>组播口</th><th>LAN 出站</th><th>VLAN (uni/mc/lan)</th><th>FDB 硬件/软件</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>${puntHtml}`);
+    return renderDiagCard("PPU 硬件卸载表", `${stripHtml}<div class="diag-table-wrap diag-compact diag-table-flush"><table class="diag-table tabular"><thead><tr><th>槽位</th><th>网桥</th><th>模式</th><th>PON 入站</th><th>组播口</th><th>LAN 出站</th><th>VLAN (uni/mc/lan)</th><th class="diag-num">FDB 硬件/软件</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>${puntHtml}`, { right: ppuRight });
   }
 
   const NET_NOISE_IFACES = new Set(["ip6tnl0", "tunl0", "sit0", "gre0", "gretap0", "erspan0", "ip6gre0"]);
@@ -1853,8 +1900,10 @@
   }
 
   function renderDiagNet(raw) {
-    if (!raw || !String(raw).trim()) return renderDiagCard("内核网口链路", '<div class="diag-empty">暂无网口链路输出</div>');
-    const showAll = !!$("netShowAll")?.checked;
+    const toggleHtml = `<label class="diag-chk"><input type="checkbox" id="netShowAll"${netShowAll ? " checked" : ""}> 显示全部内核接口</label>`;
+    if (!raw || !String(raw).trim()) {
+      return renderDiagCard("内核网口链路", '<div class="diag-empty">暂无网口链路输出</div>', { right: toggleHtml });
+    }
     const rows = [];
     String(raw).split(/\r?\n/).forEach((lineRaw) => {
       const line = lineRaw.trim();
@@ -1877,7 +1926,7 @@
         }
       }
       const base = name.split("@")[0];
-      if (!showAll && NET_NOISE_IFACES.has(base)) return;
+      if (!netShowAll && NET_NOISE_IFACES.has(base)) return;
       rows.push({ name, state: state.toUpperCase(), addr, flags });
     });
 
@@ -1889,20 +1938,22 @@
     });
 
     if (!rows.length) {
-      return renderDiagCard("内核网口链路", '<div class="diag-empty">没有符合当前筛选条件的接口</div>');
+      return renderDiagCard("内核网口链路", '<div class="diag-empty">没有符合当前筛选条件的接口</div>', { right: toggleHtml });
     }
 
     const bodyHtml = rows.map((r) => {
-      const pillCls = r.state === "UP" ? "ok" : (r.state === "DOWN" ? "" : "warn");
+      const dotTone = r.state === "UP" ? "ok" : (r.state === "DOWN" ? "" : "warn");
+      const stateCls = r.state === "DOWN" ? " diag-muted-cell" : "";
+      const addrCls = (!r.addr || r.addr === "-") ? " diag-muted-cell" : "";
       return `<tr>
         <td class="mono"><strong>${esc(r.name)}</strong></td>
-        <td><span class="pill ${pillCls}">${esc(r.state)}</span></td>
-        <td class="mono">${esc(r.addr)}</td>
+        <td><span class="diag-status-inline${stateCls}">${diagDot(dotTone)}${esc(r.state)}</span></td>
+        <td class="mono${addrCls}">${esc(r.addr)}</td>
         <td class="mono diag-muted-cell">${esc(r.flags)}</td>
       </tr>`;
     }).join("");
 
-    return renderDiagCard("内核网口链路", `<div class="diag-table-wrap diag-compact"><table class="diag-table"><thead><tr><th>接口</th><th>状态</th><th>MAC / 地址</th><th>链路标志</th></tr></thead><tbody>${bodyHtml}</tbody></table></div>`);
+    return renderDiagCard("内核网口链路", `<div class="diag-table-wrap diag-compact diag-table-flush"><table class="diag-table tabular"><thead><tr><th>接口</th><th>状态</th><th>MAC / 地址</th><th>链路标志</th></tr></thead><tbody>${bodyHtml}</tbody></table></div>`, { right: toggleHtml });
   }
 
   const LOG_MONTHS = { Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06", Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12" };
@@ -1916,9 +1967,15 @@
   }
 
   function renderDiagLog(raw) {
-    if (!raw || !String(raw).trim()) return renderDiagCard("系统日志", '<div class="diag-empty">(无日志输出)</div>', { cls: "diag-log-card" });
-    const minFilter = $("logLevelFilter")?.value || "all";
-    const minRank = minFilter === "err" ? 3 : (minFilter === "warn" ? 2 : 0);
+    const bodyEl = $("diagLogBody");
+    const countEl = $("diagLogCount");
+    if (!bodyEl || !countEl) return;
+    if (!raw || !String(raw).trim()) {
+      countEl.textContent = "显示 0 / 0 条";
+      bodyEl.innerHTML = '<tr><td colspan="4" class="diag-empty-cell">(无日志输出)</td></tr>';
+      return;
+    }
+    const minRank = logLevel === "err" ? 3 : (logLevel === "warn" ? 2 : 0);
     const q = ($("logSearch")?.value || "").trim().toLowerCase();
     const rev = $("logReverse") ? !!$("logReverse").checked : true;
 
@@ -1953,348 +2010,205 @@
     });
     if (rev) filtered = filtered.reverse();
 
+    countEl.textContent = `显示 ${filtered.length} / ${entries.length} 条`;
     if (!filtered.length) {
-      return renderDiagCard("系统日志", '<div class="diag-empty">没有符合当前筛选条件的日志</div>', { cls: "diag-log-card" });
+      bodyEl.innerHTML = '<tr><td colspan="4" class="diag-empty-cell">没有符合当前筛选条件的日志</td></tr>';
+      return;
     }
 
-    const rowsHtml = filtered.map((e) => {
+    bodyEl.innerHTML = filtered.map((e) => {
       if (!e.parsed) {
-        return `<tr><td class="mono diag-muted-cell">--</td><td><span class="log-lvl is-info">raw</span></td><td class="mono diag-muted-cell">-</td><td class="mono log-msg">${esc(e.raw)}</td></tr>`;
+        return `<tr><td class="mono diag-muted-cell">--</td><td><span class="log-lvl-tag is-info"><i class="diag-dot" aria-hidden="true"></i>raw</span></td><td class="mono diag-muted-cell">-</td><td class="mono log-msg">${esc(e.raw)}</td></tr>`;
       }
       return `<tr>
         <td class="mono log-time">${esc(e.time)}</td>
-        <td><span class="log-lvl ${e.cls}">${esc(e.level)}</span></td>
+        <td><span class="log-lvl-tag ${e.cls}"><i class="diag-dot" aria-hidden="true"></i>${esc(e.level)}</span></td>
         <td class="mono log-mod">${esc(e.mod)}</td>
         <td class="mono log-msg">${esc(e.msg)}</td>
       </tr>`;
     }).join("");
-
-    return renderDiagCard("系统日志", `<div class="diag-table-wrap"><table class="diag-table log-table"><thead><tr><th>时间</th><th>级别</th><th>模块</th><th>消息</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`, { cls: "diag-log-card" });
-  }
-
-  function sanitizeDiagText(text) {
-    let out = String(text || "");
-    out = out.replace(/(["'](?:loid|loid_password|ploam_password|password|serial_number|sn|vssn|regid|pon_tag|xgmac_sn_reg)["']\s*:\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\d+)/gi, '$1"***"');
-    out = out.replace(/\b(loid|loid_password|ploam_password|password|serial_number|sn|vssn|regid|pon_tag|xgmac_sn_reg)=([^\s,;]+)/gi, "$1=***");
-    out = out.replace(/\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b/gi, "***");
-    out = out.replace(/\bSHA256:[A-Za-z0-9+/=_-]+/g, "SHA256:***");
-    out = out.replace(/\b((?:sk-)?(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521))(?:@openssh\.com)?)\s+[A-Za-z0-9+/=]{16,}/g, "$1 ***");
-    return out;
   }
 
   let frameSnapshot = null;
   let diagBusy = false;
   let frameBusy = false;
-  let iptvAt = 0;
 
-  function diagTable(headers, rows) {
-    return `<div class="diag-table-wrap diag-compact"><table class="diag-table"><thead><tr>${headers.map(s => `<th>${esc(s)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(s => `<td>${esc(s ?? "—")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  function diagTable(headers, rows, numCols = new Set()) {
+    const ths = headers.map((h, i) => `<th${numCols.has(i) ? ' class="diag-num"' : ""}>${esc(h)}</th>`).join("");
+    const trs = rows.map((row) => `<tr>${row.map((cell, i) => {
+      const isObj = cell && typeof cell === "object";
+      const cls = [numCols.has(i) ? "diag-num" : "", isObj && cell.cls ? cell.cls : ""].filter(Boolean).join(" ");
+      const content = isObj && "html" in cell ? cell.html : esc(isObj && "text" in cell ? cell.text : (cell ?? "—"));
+      return `<td${cls ? ` class="${cls}"` : ""}>${content}</td>`;
+    }).join("")}</tr>`).join("");
+    return `<div class="diag-table-wrap diag-compact diag-table-flush"><table class="diag-table tabular"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`;
   }
 
   function renderIPTV(data) {
     if (!data) return renderDiagCard("IPTV 组播诊断", '<div class="diag-empty">暂未读取到组播诊断</div>');
     const toggle = v => v == null ? "未知" : v ? "开启" : "关闭";
-    const check = (k, v, yes = "通过", no = "未通过") => ({
-      k, v: v == null ? "未确认" : v ? yes : no, tone: v == null ? "" : v ? "ok" : "warn"
-    });
     const n = data.npu;
+    const npuTone = n ? (n.enabled == null ? "" : (n.enabled ? "ok" : "warn")) : "";
+    const npuLabel = n ? (n.enabled == null ? "硬件组播未知" : (n.enabled ? "硬件组播已开启" : "硬件组播已关闭")) : "";
+    const npuRight = n ? `<span class="diag-status-inline">${diagDot(npuTone)}${npuLabel}</span>` : "";
+    const npuSubstats = n
+      ? `<div class="diag-substats"><span>同步 <b>${esc(n.syncs ?? "--")}</b></span><span>安装 <b>${esc(n.installs ?? "--")}</b></span><span>更新 <b>${esc(n.updates ?? "--")}</b></span><span>移除 <b>${esc(n.removals ?? "--")}</b></span></div>`
+      : "";
     const npuCard = n
-      ? renderDiagCard("NPU 硬件组播 · 全机", renderKvGrid2([
-          { k: "硬件组播", v: toggle(n.enabled), tone: n.enabled ? "ok" : "warn" }, { k: "活跃组", v: n.active_groups },
-          { k: "活跃 ACL", v: n.active_acls }, { k: "同步次数", v: n.syncs },
-          { k: "累计安装", v: n.installs }, { k: "累计更新", v: n.updates },
-          { k: "累计移除", v: n.removals }, { k: "累计错误", v: n.errors, tone: n.errors ? "warn" : "ok" }
-        ]))
-      : renderDiagCard("NPU 硬件组播 · 全机", '<div class="diag-empty">未读取到 NPU 组播表，无法确认硬件安装状态。</div>');
+      ? renderDiagCard("NPU 硬件组播", diagMetricStrip([
+          { k: "活跃组", v: n.active_groups ?? "--" },
+          { k: "活跃 ACL", v: n.active_acls ?? "--" },
+          { k: "累计错误", v: n.errors ?? "--", tone: n.errors > 0 ? "warn" : "" },
+        ], "is-3") + npuSubstats, { right: npuRight })
+      : renderDiagCard("NPU 硬件组播", '<div class="diag-empty">未读取到 NPU 组播表，无法确认硬件安装状态。</div>');
 
     const snoop = data.snooping_bridges || [];
-    const snoopTone = data.auto_snooping == null ? "" : (data.auto_snooping ? "ok" : "warn");
-    const snoopPill = `<span class="pill ${snoopTone}">自动管理：${esc(toggle(data.auto_snooping))}</span>`;
+    const snoopTone = data.auto_snooping === true ? "ok" : (data.auto_snooping === false ? "warn" : "");
+    const snoopStatus = `<span class="diag-status-inline">${diagDot(snoopTone)}自动管理：${esc(toggle(data.auto_snooping))}</span>`;
     const snoopBody = (snoop.length ? diagTable(
       ["网桥", "配置值", "运行值", "本机查询器", "对照"],
       snoop.map(b => [b.name, toggle(b.snooping_config), toggle(b.snooping), toggle(b.querier),
         b.snooping == null || b.snooping_config == null ? "未知" : b.snooping === b.snooping_config ? "一致" : "值不同"])
     ) : '<div class="diag-empty">暂无网桥 Snooping 状态</div>') +
-      '<p class="sub-note">固件自动管理可能在启动或接口变化后开启监听。运行值以当前内核为准。</p>';
-    const snoopCard = renderDiagCard("IGMP Snooping 对照", snoopBody, { right: snoopPill });
+      '<div class="diag-card-note">固件自动管理可能在启动或接口变化后开启监听。运行值以当前内核为准。</div>';
+    const snoopCard = renderDiagCard("IGMP Snooping 对照", snoopBody, { right: snoopStatus });
 
-    let html = `<div class="diag-bento">${npuCard}${snoopCard}</div>`;
+    let html = `<div class="diag-bento diag-bento-iptv">${npuCard}${snoopCard}</div>`;
     if (!data.bridges?.length) {
       return html + renderDiagCard("IPTV 业务通道", '<div class="diag-empty">未发现可检查的 IPTV 通道</div>');
     }
-    const states = {matched:"组与 VLAN 匹配", mdb_only:"仅软件订阅", npu_only:"仅硬件表项", unknown:"未确认"};
+    const states = {
+      matched: { text: "组与 VLAN 匹配", tone: "ok" },
+      mdb_only: { text: "仅软件订阅", tone: "warn" },
+      npu_only: { text: "仅硬件表项", tone: "warn" },
+      unknown: { text: "未确认", tone: "" },
+    };
     const fmtVid = v => v == null ? "—" : v === 0 ? "无标签" : String(v);
+    const checkBool = (k, v, yes = "通过", no = "未通过") => ({
+      k, v: v == null ? "未确认" : v ? yes : no, tone: v == null ? "" : v ? "ok" : "warn", raw: v,
+    });
     for (const b of data.bridges) {
+      const vlanSummary = b.mcast_vlan
+        ? `${b.pon_vlan ? `单播 VLAN ${b.pon_vlan}` : "无独立单播 VLAN"} · 组播 VLAN ${b.mcast_vlan} → 出口 ${b.lan_vlan ? `VLAN ${b.lan_vlan}` : "无标签"}`
+        : `${b.pon_vlan ? `VLAN ${b.pon_vlan}` : "无标签"} → 出口 ${b.lan_vlan ? `VLAN ${b.lan_vlan}` : "无标签"}`;
+
       const checks = [
-        {k: "实际成员", v: b.members?.join(" · ") || "—"},
-        check("网桥成员", b.members_ok, "与配置一致", "与配置不符"),
-        check("PPU 槽位", b.ppu, "已匹配", "未匹配"),
-        {k: "组播路由端口", v: b.router_ports?.join(" · ") || "—"}
+        { k: "实际成员", v: b.members?.join(" · ") || "—" },
+        checkBool("网桥成员", b.members_ok, "与配置一致", "与配置不符"),
+        checkBool("PPU 槽位", b.ppu, "已匹配", "未匹配"),
+        { k: "路由端口", v: b.router_ports?.join(" · ") || "—" },
       ];
       if (b.mcast_vlan) {
-        checks.push({k: "单播 / 组播 / 出口 VLAN", v: [b.pon_vlan, b.mcast_vlan, b.lan_vlan].map(v => v || "无标签").join(" / ")},
-          check("组播口 MAC 学习", b.learning_off, "已关闭", "已开启"),
-          check("未知单播泛洪", b.flood_off, "已关闭", "已开启"),
+        checks.push(
+          checkBool("MAC 学习", b.learning_off, "已关闭", "已开启"),
+          checkBool("未知单播泛洪", b.flood_off, "已关闭", "已开启"),
           b.pon_vlan
-            ? check("双向防回流", b.isolation, "已加载", "规则不完整")
-            : {k: "双向防回流", v: "无独立单播 VLAN，不适用"});
+            ? checkBool("双向防回流", b.isolation, "已加载", "规则不完整")
+            : { k: "双向防回流", v: "无独立单播 VLAN，不适用" }
+        );
       }
-      const checkCard = renderDiagCard(`${b.name} · 通道检查`, renderKvGrid2(checks));
-      const rows = (b.groups || []).map(g => [g.address, g.port || "—",
-        g.ttl_seconds == null ? "—" : Math.ceil(g.ttl_seconds) + " 秒", g.gid,
-        g.in_vid == null ? "—" : fmtVid(g.in_vid) + " → " + fmtVid(g.out_vid), states[g.state] || "未确认"]);
-      const mdbBody = `${!b.mdb_ok ? '<p class="sub-note">未能读取网桥 MDB，订阅状态未知。</p>' : ""}` +
-        `${rows.length ? diagTable(["组播地址", "订阅端口", "剩余时间", "硬件组 ID", "VLAN 入 → 出", "对照"], rows)
+
+      const boolVals = checks.filter((c) => "raw" in c).map((c) => c.raw);
+      let brTone = "ok", brLabel = "通道正常";
+      if (boolVals.some((v) => v === false)) {
+        brTone = "warn";
+        brLabel = "需关注";
+      } else if (boolVals.some((v) => v == null) || !b.mdb_ok) {
+        brTone = "";
+        brLabel = "部分未确认";
+      }
+      const brStatus = `<span class="diag-status-inline">${diagDot(brTone)}${esc(brLabel)}</span>`;
+
+      const stripHtml = `<div class="diag-check-strip">${checks.map((c) =>
+        `<span class="diag-check-item">${"raw" in c ? diagDot(c.tone) : ""}<span>${esc(c.k)}</span><b>${esc(c.v)}</b></span>`
+      ).join("")}</div>`;
+
+      const muteDash = (v, text = v) => (v == null || v === "" || v === "—")
+        ? { text: "—", cls: "diag-muted-cell" }
+        : text;
+      const rows = (b.groups || []).map((g) => {
+        const st = states[g.state] || states.unknown;
+        return [
+          g.address,
+          muteDash(g.port),
+          g.ttl_seconds == null ? { text: "—", cls: "diag-muted-cell" } : `${Math.ceil(g.ttl_seconds)} 秒`,
+          muteDash(g.gid),
+          g.in_vid == null ? { text: "—", cls: "diag-muted-cell" } : `${fmtVid(g.in_vid)} → ${fmtVid(g.out_vid)}`,
+          { html: `${diagDot(st.tone)}${esc(st.text)}` },
+        ];
+      });
+
+      const body = stripHtml +
+        `${!b.mdb_ok ? '<div class="diag-card-note">未能读取网桥 MDB，订阅状态未知。</div>' : ""}` +
+        `${rows.length ? diagTable(["组播地址", "订阅端口", "剩余时间", "硬件组 ID", "VLAN 入 → 出", "对照"], rows, new Set([2, 3]))
           : b.mdb_ok ? '<div class="diag-empty">当前没有组播订阅</div>' : ""}` +
-        '<p class="sub-note">按组地址和 VLAN 对照。表项不能证明正在播放，也不能推算码率或观看人数。</p>';
-      const mdbCard = renderDiagCard(`${b.name} · 订阅与硬件表项`, mdbBody);
-      html += `<div class="diag-bento">${checkCard}${mdbCard}</div>`;
+        '<div class="diag-card-note">按组地址和 VLAN 对照。表项不能证明正在播放，也不能推算码率或观看人数。</div>';
+
+      html += renderDiagCard(b.name, body, { sub: vlanSummary, right: brStatus });
     }
     return html;
   }
 
-  // Build a shareable snapshot from typed measurements only. Never export
-  // logs, raw status, packet data, addresses or arbitrary event text.
-  function exportDiagnostics() {
-    const { at, onu, history, iptv } = diagData;
-    if (!at || !onu || !iptv) return;
-    const groups = new Map();
-    const snoopList = Array.isArray(iptv.snooping_bridges) ? iptv.snooping_bridges : [];
-    const safeIPTV = {
-      auto_snooping: iptv.auto_snooping, npu: iptv.npu,
-      snooping_bridges: snoopList.map(({name, ...row}, i) => ({...row, name: "bridge-" + (i + 1)})),
-      bridges: (iptv.bridges || []).map(({name, groups: entries, members, router_ports, ...row}, idx) => {
-        const matchIdx = snoopList.findIndex(b => b.name === name);
-        return {
-          ...row, name: matchIdx >= 0 ? "bridge-" + (matchIdx + 1) : "bridge-extra-" + (idx + 1),
-          member_count: members?.length, router_port_count: router_ports?.length,
-          groups: (entries || []).map(({address, port, ...entry}) => {
-            if (!groups.has(address)) groups.set(address, groups.size + 1);
-            return {...entry, group: groups.get(address)};
-          })
-        };
-      })
-    };
-    const report = { at, mock: isMockMode, onu, history, iptv: safeIPTV, iptv_at: iptvAt };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type: "application/json"}));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `modemlab-diag-${at}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  function getDiagRawText(sanitize) {
-    let text = "";
-    if (activeDiagTab === "pon") text = parsePonJson(diagData.pon_raw).pretty;
-    else if (activeDiagTab === "protocol") text = JSON.stringify({onu: diagData.onu, snapshot: frameSnapshot}, null, 2);
-    else if (activeDiagTab === "iptv") text = JSON.stringify(diagData.iptv, null, 2) || "";
-    else if (activeDiagTab === "ppu") text = diagData.ppu_raw || "";
-    else if (activeDiagTab === "net") text = diagData.net_raw || "";
-    else text = diagData.log_raw || (isMockMode ? DEMO_SYSLOG : "");
-    return sanitize ? sanitizeDiagText(text) : text;
-  }
-
-  function setSumCard(pillId, titleId, subId, pillText, tone, titleText, subText) {
-    const pill = $(pillId);
-    const title = $(titleId);
-    const sub = $(subId);
-    if (pill) {
-      pill.textContent = pillText;
-      pill.className = tone ? `pill ${tone}` : "pill";
-    }
-    if (title) title.textContent = titleText;
-    if (sub) sub.textContent = subText;
-  }
-
-  function updateDiagSummary() {
-    if (!diagData.at) {
-      setSumCard("diagSumPonPill", "diagSumPonTitle", "diagSumPonSub", "待读取", "", "--", "等待读取光模块状态");
-      setSumCard("diagSumProtoPill", "diagSumProtoTitle", "diagSumProtoSub", "待读取", "", "--", "等待读取注册与事件");
-      setSumCard("diagSumIptvPill", "diagSumIptvTitle", "diagSumIptvSub", "待读取", "", "--", "等待读取软硬表对照");
-      setSumCard("diagSumHwPill", "diagSumHwTitle", "diagSumHwSub", "待读取", "", "--", "等待读取卸载槽位");
-      return;
-    }
-
-    const ponObj = parsePonJson(diagData.pon_raw).obj;
-    const rxPow = pickDiagVal(ponObj, ["optical.rx_power_dbm", "rx_power_dbm"]);
-    const tempC = pickDiagVal(ponObj, ["optical.temp_c", "temp_c"]);
-    const rxLos = pickDiagVal(ponObj, ["driver.rx_los", "rx_los"]);
-    const ddmValid = pickDiagVal(ponObj, ["optical.ddm_valid", "ddm_valid"]);
-    const uncorr = Number(pickDiagVal(ponObj, ["driver.epon.fec_uncorr_blks", "fec_uncorr_blks"])) || 0;
-    const crcErr = Number(pickDiagVal(ponObj, ["driver.epon.rx_crc32_errs", "rx_crc32_errs", "crc32"])) || 0;
-    const eopErr = Number(pickDiagVal(ponObj, ["driver.epon.eop_err_cnt", "eop_err_cnt", "eop_err"])) || 0;
-    const ponErrs = uncorr + crcErr + eopErr;
-    const hasLoss = rxLos === true || rxLos === 1 || rxLos === "1";
-    let ponPill = "正常";
-    let ponTone = "ok";
-    if (!ponObj) {
-      ponPill = "未读取";
-      ponTone = "";
-    } else if (hasLoss) {
-      ponPill = "无光 LOS";
-      ponTone = "warn";
-    } else if (ddmValid === false) {
-      ponPill = "DDM 异常";
-      ponTone = "warn";
-    } else if (ponErrs > 0) {
-      ponPill = "有错包";
-      ponTone = "warn";
-    }
-    const rxStr = Number.isFinite(Number(rxPow)) ? `${Number(rxPow).toFixed(2)} dBm` : "--";
-    const tempStr = Number.isFinite(Number(tempC)) ? Number(tempC).toFixed(1) : "--";
-    setSumCard("diagSumPonPill", "diagSumPonTitle", "diagSumPonSub", ponPill, ponTone, rxStr, `温度 ${tempStr} °C · 错包 ${ponErrs}`);
-
-    const onu = diagData.onu;
-    if (!onu) {
-      setSumCard("diagSumProtoPill", "diagSumProtoTitle", "diagSumProtoSub", "未读取", "", "--", "暂无协议数据");
-    } else {
-      const auth = onu.pond?.authentication_meaning;
-      const isAuth = auth === "authenticated" || auth === "authenticated_by_olt";
-      const protoPill = isAuth ? "已认证" : (auth === "pending" ? "认证中" : "未认证");
-      const protoTone = isAuth ? "ok" : "warn";
-      const protoTitle = onu.mode || (isAuth ? "已认证" : "未认证");
-      const ctc = onu.pond?.oam_ctc_version
-        ? `CTC ${onu.pond.oam_ctc_version}`
-        : (onu.pond?.oam_ctc_supported === false ? "标准协议" : "协议待定");
-      const evLen = Array.isArray(onu.events) ? onu.events.length : 0;
-      setSumCard("diagSumProtoPill", "diagSumProtoTitle", "diagSumProtoSub", protoPill, protoTone, protoTitle, `${ctc} · 事件 ${evLen} 条`);
-    }
-
-    const iptv = diagData.iptv;
-    if (!iptv) {
-      setSumCard("diagSumIptvPill", "diagSumIptvTitle", "diagSumIptvSub", "未读取", "", "--", "暂无组播诊断");
-    } else {
-      const bridges = Array.isArray(iptv.bridges) ? iptv.bridges : [];
-      const npu = iptv.npu;
-      let hasFalse = !!(npu && npu.errors > 0);
-      let hasNull = false;
-      for (const b of bridges) {
-        const checks = [b.members_ok, b.ppu];
-        if (b.mcast_vlan) {
-          checks.push(b.learning_off, b.flood_off);
-          if (b.pon_vlan) checks.push(b.isolation);
-        } else if (b.learning_off === false || b.flood_off === false || b.isolation === false) {
-          hasFalse = true;
-        }
-        for (const v of checks) {
-          if (v === false) hasFalse = true;
-          else if (v == null) hasNull = true;
-        }
-      }
-      let iptvPill = "无通道";
-      let iptvTone = "";
-      if (hasFalse) {
-        iptvPill = "需关注";
-        iptvTone = "warn";
-      } else if (hasNull) {
-        iptvPill = "部分未确认";
-      } else if (bridges.length > 0 || npu?.enabled) {
-        iptvPill = "隔离正常";
-        iptvTone = "ok";
-      }
-      const iptvTitle = npu ? `${npu.active_groups ?? 0} 活跃组` : `${bridges.length} 通道`;
-      const npuText = npu ? (npu.enabled ? "NPU 已启用" : "NPU 未启用") : "NPU 未读";
-      setSumCard("diagSumIptvPill", "diagSumIptvTitle", "diagSumIptvSub", iptvPill, iptvTone, iptvTitle, `${npuText} · 误差 ${npu?.errors ?? 0} · ${bridges.length} 桥`);
-    }
-
-    const { summary: ppuSum, slots: ppuSlots } = parsePPURaw(diagData.ppu_raw);
-    const ports = Array.isArray(diagData.onu?.ports) ? diagData.onu.ports : [];
-    let portIssues = 0;
-    for (const p of ports) {
-      portIssues += (Number(p.rx_errors) || 0) + (Number(p.tx_errors) || 0) +
-        (Number(p.rx_dropped) || 0) + (Number(p.tx_dropped) || 0);
-    }
-    if (!diagData.ppu_raw && !ports.length) {
-      setSumCard("diagSumHwPill", "diagSumHwTitle", "diagSumHwSub", "未读取", "", "--", "暂无硬件卸载数据");
-    } else {
-      const armed = ppuSum.ppu_armed === "1" || ppuSum.ppu_armed === "true";
-      const ovf = ppuSum.ovf ?? "--";
-      const hwOk = armed && ovf === "0";
-      const slotCount = diagData.ppu_raw ? (ppuSum.active_count ?? ppuSlots.length) : "--";
-      setSumCard("diagSumHwPill", "diagSumHwTitle", "diagSumHwSub", hwOk ? "已就绪" : "需关注", hwOk ? "ok" : "warn", `${slotCount} 槽位`, `溢出 ${ovf} · 接口丢包 ${portIssues}`);
-    }
-  }
-
-  function renderDiagViewer() {
+  function renderDiagViewer(preserveScroll = false) {
     const rich = $("diagRich");
-    const pre = $("diagViewer");
-    const logGrp = $("logFilterGroup");
-    const netGrp = $("netFilterGroup");
-    const modeBtn = $("btnDiagMode");
-    const isRaw = diagViewMode === "raw";
-    const at = activeDiagTab === "iptv" ? iptvAt : diagData.at;
-    $("diagStamp").textContent = at ? "采集于 " + new Date(at * 1000).toLocaleTimeString("zh-CN", {hour12:false}) + (activeDiagTab === "iptv" ? " · 每 10 秒刷新" : "") : "等待读取设备状态";
+    const logCard = $("diagLogCard");
+    const showLog = activeDiagTab === "log";
 
-    if (modeBtn) modeBtn.textContent = isRaw ? "可读视图" : "原始输出";
-    const showLog = !isRaw && activeDiagTab === "log";
-    const showNet = !isRaw && activeDiagTab === "net";
-    if (logGrp) logGrp.hidden = !showLog;
-    if (netGrp) netGrp.hidden = !showNet;
-
-    if (isRaw) {
+    if (showLog) {
       if (rich) rich.hidden = true;
-      if (pre) {
-        pre.hidden = false;
-        pre.textContent = getDiagRawText(false) || "(无输出)";
-      }
+      if (logCard) logCard.hidden = false;
+      renderDiagLog(diagData.log_raw || (isMockMode ? DEMO_SYSLOG : ""));
+      const logWrap = logCard?.querySelector(".diag-table-wrap");
+      if (logWrap && !preserveScroll) logWrap.scrollTop = 0;
       return;
     }
 
-    if (pre) pre.hidden = true;
-    if (rich) {
-      rich.hidden = false;
-      if (activeDiagTab === "pon") {
-        rich.innerHTML =
-          window.onuView.warnings(diagData.onu) +
-          window.onuView.trends(diagData.history) +
-          '<div class="diag-bento">' +
-          window.onuView.fecCard(diagData.onu, diagData.history) +
-          renderDiagPonDetail(diagData.pon_raw) +
-          "</div>";
-      } else if (activeDiagTab === "protocol") {
-        rich.innerHTML = window.onuView.protocol(diagData.onu, frameSnapshot);
-        if ($("diagCapture")) $("diagCapture").disabled = frameBusy || diagBusy;
-      } else if (activeDiagTab === "iptv") {
-        rich.innerHTML = renderIPTV(diagData.iptv);
-      } else if (activeDiagTab === "ppu") {
-        rich.innerHTML = renderDiagPPU(diagData.ppu_raw);
-      } else if (activeDiagTab === "net") {
-        rich.innerHTML =
-          '<div class="diag-bento">' +
-          window.onuView.ports(diagData.onu) +
-          renderDiagNet(diagData.net_raw) +
-          "</div>";
-      } else {
-        rich.innerHTML = renderDiagLog(diagData.log_raw || (isMockMode ? DEMO_SYSLOG : ""));
-      }
+    if (logCard) logCard.hidden = true;
+    if (!rich) return;
+    rich.hidden = false;
+    const prevTop = preserveScroll ? rich.scrollTop : 0;
+    if (activeDiagTab === "pon") {
+      rich.innerHTML =
+        window.onuView.warnings(diagData.onu) +
+        window.onuView.trends(diagData.history) +
+        '<div class="diag-bento diag-bento-pon">' +
+        window.onuView.fecCard(diagData.onu, diagData.history) +
+        renderDiagPonDetail(diagData.pon_raw) +
+        "</div>";
+    } else if (activeDiagTab === "protocol") {
+      rich.innerHTML = window.onuView.protocol(diagData.onu, frameSnapshot);
+      if ($("diagCapture")) $("diagCapture").disabled = frameBusy || diagBusy;
+    } else if (activeDiagTab === "forward") {
+      rich.innerHTML =
+        renderDiagPPU(diagData.ppu_raw) +
+        '<div class="diag-bento diag-bento-net">' +
+        window.onuView.ports(diagData.onu) +
+        renderDiagNet(diagData.net_raw) +
+        "</div>";
+    } else if (activeDiagTab === "iptv") {
+      rich.innerHTML = renderIPTV(diagData.iptv);
     }
+    rich.scrollTop = preserveScroll ? prevTop : 0;
   }
 
   async function loadDiag(notify) {
     if (diagBusy || frameBusy) return;
     diagBusy = true;
     $("btnRefreshDiag").disabled = true;
-    $("btnExportDiag").disabled = true;
     if ($("diagCapture")) $("diagCapture").disabled = true;
     try {
       diagData = await api("/api/v1/system/diag");
-      iptvAt = diagData.at;
       frameSnapshot = null;
-      $("btnExportDiag").disabled = !diagData.at;
-      updateDiagSummary();
       if (notify) showToast("诊断与日志已更新");
     } catch (e) {
       showToast("读取失败，未刷新数据：" + e.message);
     } finally {
       diagBusy = false;
       $("btnRefreshDiag").disabled = false;
-      $("btnExportDiag").disabled = !(diagData.at && diagData.onu && diagData.iptv);
-      renderDiagViewer();
+      renderDiagViewer(true);
     }
   }
 
-  $("btnExportDiag").addEventListener("click", exportDiagnostics);
   $("diagRich").addEventListener("click", async e => {
     if (!e.target.closest("#diagCapture") || frameBusy || diagBusy) return;
     frameBusy = true;
@@ -2307,23 +2221,32 @@
     } finally {
       frameBusy = false;
       $("btnRefreshDiag").disabled = false;
-      if (activeDiagTab === "protocol") renderDiagViewer();
+      if (activeDiagTab === "protocol") renderDiagViewer(true);
+    }
+  });
+
+  $("diagRich").addEventListener("change", (e) => {
+    if (e.target && e.target.id === "netShowAll") {
+      netShowAll = !!e.target.checked;
+      if (activeDiagTab === "forward") renderDiagViewer(true);
     }
   });
 
   setInterval(async () => {
     if (document.hidden || authLocked || document.documentElement.dataset.tab !== "diag" ||
-        activeDiagTab !== "iptv" || diagViewMode === "raw" || frameBusy || diagBusy || !diagData.at) return;
+        frameBusy || diagBusy || !diagData.at) return;
+    const reqTab = activeDiagTab;
     diagBusy = true;
     $("btnRefreshDiag").disabled = true;
     if ($("diagCapture")) $("diagCapture").disabled = true;
     try {
-      const { at, ...report } = await api("/api/v1/system/diag/iptv");
-      diagData.iptv = report;
-      iptvAt = Number.isFinite(at) ? at : Math.floor(Date.now()/1000);
-      updateDiagSummary();
+      if (reqTab === "iptv") {
+        const { at: _at, ...report } = await api("/api/v1/system/diag/iptv");
+        diagData.iptv = report;
+      } else {
+        diagData = await api("/api/v1/system/diag");
+      }
     } catch (_) {
-      if (activeDiagTab === "iptv") $("diagStamp").textContent = "刷新失败，显示上次采集结果";
       return;
     } finally {
       diagBusy = false;
@@ -2331,62 +2254,39 @@
       $("btnRefreshDiag").disabled = busy;
       if ($("diagCapture")) $("diagCapture").disabled = busy;
     }
-    if (activeDiagTab === "iptv" && diagViewMode !== "raw") renderDiagViewer();
+    if (document.documentElement.dataset.tab === "diag") {
+      renderDiagViewer(true);
+    }
   }, 10000);
 
   function setDiagTab(target) {
     if (!target) return;
     activeDiagTab = target;
-    if ($("diagRich")) $("diagRich").scrollTop = 0;
     document.querySelectorAll("#diagTabs .diag-tab").forEach((b) => {
       const on = b.dataset.diag === target;
       b.classList.toggle("is-on", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    document.querySelectorAll("#diagSummaryRow .diag-stat").forEach((c) => {
-      const jump = c.dataset.jump;
-      c.classList.toggle("is-active", jump === target || (target === "net" && jump === "ppu"));
-    });
-    renderDiagViewer();
+    renderDiagViewer(false);
   }
 
   document.querySelectorAll("#diagTabs .diag-tab").forEach((btn) => {
     btn.addEventListener("click", () => setDiagTab(btn.dataset.diag));
   });
-  document.querySelectorAll("#diagSummaryRow .diag-stat").forEach((btn) => {
-    btn.addEventListener("click", () => setDiagTab(btn.dataset.jump));
-  });
 
-  if ($("btnDiagMode")) {
-    $("btnDiagMode").addEventListener("click", () => {
-      diagViewMode = diagViewMode === "readable" ? "raw" : "readable";
-      renderDiagViewer();
+  document.querySelectorAll("#logLevelSeg .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      logLevel = btn.dataset.lvl || "all";
+      document.querySelectorAll("#logLevelSeg .seg-btn").forEach((b) => {
+        b.classList.toggle("is-on", b === btn);
+      });
+      renderDiagLog(diagData.log_raw || (isMockMode ? DEMO_SYSLOG : ""));
     });
-  }
-  if ($("logLevelFilter")) $("logLevelFilter").addEventListener("change", renderDiagViewer);
-  if ($("logSearch")) $("logSearch").addEventListener("input", renderDiagViewer);
-  if ($("logReverse")) $("logReverse").addEventListener("change", renderDiagViewer);
-  if ($("netShowAll")) $("netShowAll").addEventListener("change", renderDiagViewer);
+  });
+  if ($("logSearch")) $("logSearch").addEventListener("input", () => renderDiagViewer());
+  if ($("logReverse")) $("logReverse").addEventListener("change", () => renderDiagViewer());
 
   $("btnRefreshDiag").addEventListener("click", () => loadDiag(true));
-  $("btnCopyDiag").addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(getDiagRawText(false));
-      showToast("已复制当前诊断输出");
-    } catch (_) {
-      showToast("复制失败，请手动选中复制");
-    }
-  });
-  if ($("btnCopyDiagSanitized")) {
-    $("btnCopyDiagSanitized").addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(getDiagRawText(true));
-        showToast("已复制脱敏后的诊断输出");
-      } catch (_) {
-        showToast("复制失败，请手动选中复制");
-      }
-    });
-  }
 
   // Top-bar empty password prompt shortcut
   if ($("emptyPwdBadge")) {

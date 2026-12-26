@@ -779,85 +779,52 @@
         <!-- Tab 5: 诊断与日志 -->
         <section class="panel" id="tab-diag">
           <div class="diag-layout">
-            <!-- Row 1: 4-Card Clickable Health Summary -->
-            <div class="pon-mode-row diag-summary-row" id="diagSummaryRow">
-              <button type="button" class="stat-card diag-stat is-active" data-jump="pon">
-                <div class="stat-card-top">
-                  <span class="mode-family">光链路质量</span>
-                  <span class="pill" id="diagSumPonPill">待读取</span>
-                </div>
-                <div class="stat-card-title tabular" id="diagSumPonTitle">--</div>
-                <div class="mode-card-sub tabular" id="diagSumPonSub">等待读取光模块状态</div>
-              </button>
-              <button type="button" class="stat-card diag-stat" data-jump="protocol">
-                <div class="stat-card-top">
-                  <span class="mode-family">ONU 协议</span>
-                  <span class="pill" id="diagSumProtoPill">待读取</span>
-                </div>
-                <div class="stat-card-title tabular" id="diagSumProtoTitle">--</div>
-                <div class="mode-card-sub tabular" id="diagSumProtoSub">等待读取注册与事件</div>
-              </button>
-              <button type="button" class="stat-card diag-stat" data-jump="iptv">
-                <div class="stat-card-top">
-                  <span class="mode-family">IPTV 组播</span>
-                  <span class="pill" id="diagSumIptvPill">待读取</span>
-                </div>
-                <div class="stat-card-title tabular" id="diagSumIptvTitle">--</div>
-                <div class="mode-card-sub tabular" id="diagSumIptvSub">等待读取软硬表对照</div>
-              </button>
-              <button type="button" class="stat-card diag-stat" data-jump="ppu">
-                <div class="stat-card-top">
-                  <span class="mode-family">PPU 与网口</span>
-                  <span class="pill" id="diagSumHwPill">待读取</span>
-                </div>
-                <div class="stat-card-title tabular" id="diagSumHwTitle">--</div>
-                <div class="mode-card-sub tabular" id="diagSumHwSub">等待读取卸载槽位</div>
-              </button>
-            </div>
-
-            <!-- Row 2: Fixed Two-Tier Diagnostic Toolbar -->
-            <div class="diag-toolbar">
-              <div class="diag-bar-top">
-                <div class="diag-tabs" id="diagTabs" role="tablist" aria-label="诊断视图">
-                  <button type="button" class="diag-tab is-on" data-diag="pon">光链路</button>
-                  <button type="button" class="diag-tab" data-diag="protocol">ONU 协议</button>
-                  <button type="button" class="diag-tab" data-diag="ppu">PPU 卸载表</button>
-                  <button type="button" class="diag-tab" data-diag="iptv">IPTV 组播</button>
-                  <button type="button" class="diag-tab" data-diag="net">网口链路</button>
-                  <button type="button" class="diag-tab" data-diag="log">系统日志</button>
-                </div>
-                <div class="diag-bar-actions">
-                  <button type="button" class="btn btn-ghost btn-sm" id="btnExportDiag" disabled>导出脱敏报告</button>
-                  <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshDiag">刷新</button>
-                </div>
+            <div class="diag-topbar">
+              <div class="diag-tabs" id="diagTabs" role="tablist" aria-label="诊断视图">
+                <button type="button" class="diag-tab is-on" data-diag="pon" role="tab" aria-selected="true">光链路</button>
+                <button type="button" class="diag-tab" data-diag="protocol" role="tab" aria-selected="false">ONU 协议</button>
+                <button type="button" class="diag-tab" data-diag="forward" role="tab" aria-selected="false">转发与网口</button>
+                <button type="button" class="diag-tab" data-diag="iptv" role="tab" aria-selected="false">IPTV 组播</button>
+                <button type="button" class="diag-tab" data-diag="log" role="tab" aria-selected="false">系统日志</button>
               </div>
-              <div class="diag-bar-sub">
-                <div class="diag-sub-left">
-                  <p class="diag-stamp" id="diagStamp">按需读取设备状态</p>
-                  <div class="diag-filter-group" id="logFilterGroup" hidden>
-                    <select id="logLevelFilter" class="ctrl-input diag-select" aria-label="日志级别过滤">
-                      <option value="all">全部级别</option>
-                      <option value="warn">警告及以上</option>
-                      <option value="err">仅错误</option>
-                    </select>
-                    <input type="search" id="logSearch" class="ctrl-input diag-search" placeholder="过滤关键词…">
-                    <label class="diag-chk"><input type="checkbox" id="logReverse" checked> 最新在前</label>
-                  </div>
-                  <div class="diag-filter-group" id="netFilterGroup" hidden>
-                    <label class="diag-chk"><input type="checkbox" id="netShowAll"> 显示全部内核接口</label>
-                  </div>
-                </div>
-                <div class="diag-sub-right">
-                  <button type="button" class="btn btn-ghost btn-sm" id="btnDiagMode">原始输出</button>
-                  <button type="button" class="btn btn-ghost btn-sm" id="btnCopyDiagSanitized">复制脱敏</button>
-                  <button type="button" class="btn btn-ghost btn-sm" id="btnCopyDiag">复制输出</button>
-                </div>
+              <div class="diag-topbar-right">
+                <span class="diag-live-hint"><i class="diag-live-dot" aria-hidden="true"></i>每 10 秒刷新</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshDiag">刷新</button>
               </div>
             </div>
 
-            <!-- Row 3: Flat Bento Workspace -->
             <div class="diag-rich" id="diagRich"></div>
-            <pre class="diag-viewer" id="diagViewer" hidden>正在读取诊断数据...</pre>
+
+            <article class="card diag-card diag-log-card" id="diagLogCard" hidden>
+              <div class="card-head diag-log-head">
+                <div class="seg-group" id="logLevelSeg" role="group" aria-label="日志级别过滤">
+                  <button type="button" class="seg-btn is-on" data-lvl="all">全部</button>
+                  <button type="button" class="seg-btn" data-lvl="warn">警告+</button>
+                  <button type="button" class="seg-btn" data-lvl="err">错误</button>
+                </div>
+                <div class="diag-log-controls">
+                  <input type="search" id="logSearch" class="ctrl-input diag-search" placeholder="过滤关键词…">
+                  <label class="diag-chk"><input type="checkbox" id="logReverse" checked> 最新在前</label>
+                </div>
+              </div>
+              <div class="diag-table-wrap diag-log-viewport">
+                <table class="diag-table log-table">
+                  <thead>
+                    <tr>
+                      <th class="log-col-time">时间</th>
+                      <th class="log-col-lvl">级别</th>
+                      <th class="log-col-mod">模块</th>
+                      <th>消息</th>
+                    </tr>
+                  </thead>
+                  <tbody id="diagLogBody"></tbody>
+                </table>
+              </div>
+              <div class="diag-log-foot">
+                <span id="diagLogCount">显示 0 / 0 条</span>
+                <span>系统环形日志 · 最多保留最近 120 条</span>
+              </div>
+            </article>
           </div>
         </section>
 
