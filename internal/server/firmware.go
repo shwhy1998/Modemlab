@@ -225,6 +225,17 @@ func (s *Server) handleFirmwareUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, err := s.rb.ReserveMaintenance()
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	scheduled := false
+	defer func() {
+		if !scheduled {
+			release()
+		}
+	}()
 	var req struct {
 		SHA256     string `json:"sha256"`
 		KeepConfig bool   `json:"keep_config"`
@@ -282,8 +293,10 @@ func (s *Server) handleFirmwareUpgrade(w http.ResponseWriter, r *http.Request) {
 	delay := defaultFirmwareUpgradeDelay
 	s.fwMu.Unlock()
 
+	scheduled = true
 	time.AfterFunc(delay, func() {
 		if _, err := runner("sysupgrade", args...); err != nil {
+			release()
 			s.fwMu.Lock()
 			s.fwBusy = false
 			s.fwMu.Unlock()

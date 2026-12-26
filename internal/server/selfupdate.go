@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	defaultMaxSelfUpdateBytes int64 = 24 << 20 // 24 MiB
-	defaultSelfUpdateStagePath      = "/tmp/modemlab-selfupdate.new"
-	defaultSelfUpdateTargetPath     = "/usr/bin/modemlab"
-	defaultSelfUpdateRestartDelay   = 400 * time.Millisecond
+	defaultMaxSelfUpdateBytes     int64 = 24 << 20 // 24 MiB
+	defaultSelfUpdateStagePath          = "/tmp/modemlab-selfupdate.new"
+	defaultSelfUpdateTargetPath         = "/usr/bin/modemlab"
+	defaultSelfUpdateRestartDelay       = 400 * time.Millisecond
 )
 
 type SelfUpdateResponse struct {
@@ -139,6 +139,17 @@ func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, err := s.rb.ReserveMaintenance()
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	releaseBusy := true
+	defer func() {
+		if releaseBusy {
+			release()
+		}
+	}()
 	s.fwMu.Lock()
 	if s.fwBusy {
 		s.fwMu.Unlock()
@@ -154,7 +165,6 @@ func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
 	restartDelay := s.suRestartDelay
 	s.fwMu.Unlock()
 
-	releaseBusy := true
 	defer func() {
 		if releaseBusy {
 			s.fwMu.Lock()
@@ -294,6 +304,7 @@ func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
 			s.fwMu.Unlock()
 		}()
 		restartFn()
+		release()
 	}()
 
 	writeJSON(w, http.StatusOK, SelfUpdateResponse{

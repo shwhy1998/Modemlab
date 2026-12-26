@@ -1,9 +1,11 @@
 package apply
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,8 +34,9 @@ type Manager struct {
 	sysfsDir     string
 	authKeysPath string
 
-	mu      sync.Mutex
-	pending *pendingState
+	mu                     sync.Mutex
+	pending                *pendingState
+	preparing, maintenance bool
 }
 
 type fileSnapshot struct {
@@ -50,16 +53,17 @@ type sysfsSnapshot struct {
 }
 
 type pendingState struct {
-	token      string
-	scope      string
-	domain     string
-	startedAt  time.Time
-	deadlineAt time.Time
-	snapDir    string
-	files      []fileSnapshot
-	sysfs      []sysfsSnapshot
-	timer      *time.Timer
-	onRollback func()
+	token                       string
+	scope                       string
+	domain                      string
+	startedAt                   time.Time
+	deadlineAt                  time.Time
+	snapDir                     string
+	files                       []fileSnapshot
+	sysfs                       []sysfsSnapshot
+	timer                       *time.Timer
+	onRollback                  func()
+	applying, restoring, failed bool
 }
 
 func NewManager(mock, readOnly bool) *Manager {
@@ -122,7 +126,11 @@ func (m *Manager) SetAuthKeysPath(path string) {
 }
 
 func defaultRunner(name string, args ...string) (string, error) {
-	out, err := exec.Command(name, args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
@@ -145,15 +153,29 @@ func detectDomain(scope string) string {
 func (m *Manager) Status() *model.RollbackStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.statusLocked()
+}
+
+func (m *Manager) statusLocked() *model.RollbackStatus {
 	if m.pending == nil {
 		return nil
 	}
-	rem := int(time.Until(m.pending.deadlineAt).Seconds())
+	phase := "ready"
+	switch {
+	case m.pending.restoring:
+		phase = "restoring"
+	case m.pending.failed:
+		phase = "failed"
+	case m.pending.applying:
+		phase = "applying"
+	}
+	rem := int((time.Until(m.pending.deadlineAt) + time.Second - 1) / time.Second)
 	if rem < 0 {
 		rem = 0
 	}
 	return &model.RollbackStatus{
 		Pending:      true,
+		Phase:        phase,
 		Token:        m.pending.token,
 		Scope:        m.pending.scope,
 		StartedAt:    m.pending.startedAt,
@@ -162,69 +184,52 @@ func (m *Manager) Status() *model.RollbackStatus {
 	}
 }
 
-func (m *Manager) Begin(scope string, onRollback func()) (*model.RollbackStatus, error) {
+func (m *Manager) ReserveMaintenance() (release func(), err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.pending != nil {
-		return nil, fmt.Errorf("已有待确认的变更（%s），请先确认或回滚", m.pending.scope)
+	if m.preparing || m.pending != nil || m.maintenance {
+		return nil, fmt.Errorf("存在未完成的配置变更或维护任务")
 	}
+	m.maintenance = true
+	return sync.OnceFunc(func() {
+		m.mu.Lock()
+		m.maintenance = false
+		m.mu.Unlock()
+	}), nil
+}
 
+func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.RollbackStatus, error) {
+	m.mu.Lock()
+	if m.preparing || m.pending != nil || m.maintenance {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("存在未完成的配置变更或维护任务")
+	}
+	m.preparing = true
+	cfg, init, keys, sysDir := m.etcConfigDir, m.iptvInitPath, m.authKeysPath, m.sysfsDir
+	run := m.run
 	tok := randomToken()
 	snapDir := filepath.Join(m.snapBaseDir, tok)
+	m.mu.Unlock()
+
 	var files []fileSnapshot
 	var sysfs []sysfsSnapshot
-
+	var err error
 	if !m.mock && !m.readOnly {
-		if err := os.MkdirAll(snapDir, 0o700); err != nil {
-			return nil, fmt.Errorf("创建快照目录失败: %w", err)
+		changes, runErr := run("uci", "changes")
+		if runErr != nil {
+			err = fmt.Errorf("检查 UCI 待提交变更失败: %w", runErr)
+		} else if strings.TrimSpace(changes) != "" {
+			err = errors.New("存在未提交的 UCI 变更，请先处理")
 		}
-
-		authKeysPath := m.authKeysPath
-		if authKeysPath == "" {
-			authKeysPath = "/etc/dropbear/authorized_keys"
+		if err == nil {
+			files, sysfs, err = snapshot(snapDir, cfg, init, keys, sysDir)
 		}
-		targets := []struct {
-			src  string
-			key  string
-			mode os.FileMode
-		}{
-			{filepath.Join(m.etcConfigDir, "network"), "network", 0o644},
-			{filepath.Join(m.etcConfigDir, "pon"), "pon", 0o644},
-			{filepath.Join(m.etcConfigDir, "system"), "system", 0o644},
-			{filepath.Join(m.etcConfigDir, "dropbear"), "dropbear", 0o644},
-			{authKeysPath, "authorized_keys", 0o600},
-			{m.iptvInitPath, "iptv-mcast-iso", 0o755},
-		}
-		for _, t := range targets {
-			fsnap := fileSnapshot{SrcPath: t.src, SnapKey: t.key, Mode: t.mode}
-			if data, err := os.ReadFile(t.src); err == nil {
-				fsnap.Existed = true
-				if info, statErr := os.Stat(t.src); statErr == nil {
-					fsnap.Mode = info.Mode().Perm()
-				}
-				if werr := os.WriteFile(filepath.Join(snapDir, t.key), data, 0o600); werr != nil {
-					_ = os.RemoveAll(snapDir)
-					return nil, fmt.Errorf("备份文件 %s 失败: %w", t.src, werr)
-				}
-			}
-			files = append(files, fsnap)
-		}
-
-		for _, param := range []string{"l2br_epon_untagged", "l2br_gpon_untagged"} {
-			p := filepath.Join(m.sysfsDir, param)
-			ss := sysfsSnapshot{Path: p}
-			if data, err := os.ReadFile(p); err == nil {
-				ss.Existed = true
-				ss.Value = strings.TrimSpace(string(data))
-			}
-			sysfs = append(sysfs, ss)
-		}
-		if meta, err := json.MarshalIndent(struct {
-			Files []fileSnapshot  `json:"files"`
-			Sysfs []sysfsSnapshot `json:"sysfs"`
-		}{Files: files, Sysfs: sysfs}, "", "  "); err == nil {
-			_ = os.WriteFile(filepath.Join(snapDir, "meta.json"), meta, 0o600)
-		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.preparing = false
+	if err != nil {
+		return nil, fmt.Errorf("备份配置失败: %w", err)
 	}
 
 	now := time.Now()
@@ -233,126 +238,300 @@ func (m *Manager) Begin(scope string, onRollback func()) (*model.RollbackStatus,
 		scope:      scope,
 		domain:     detectDomain(scope),
 		startedAt:  now,
-		deadlineAt: now.Add(m.window),
+		applying:   true,
 		snapDir:    snapDir,
 		files:      files,
 		sysfs:      sysfs,
 		onRollback: onRollback,
 	}
-	st.timer = time.AfterFunc(m.window, func() {
-		_ = m.Rollback(tok)
-	})
 	m.pending = st
+	return m.statusLocked(), nil
+}
 
-	return &model.RollbackStatus{
-		Pending:      true,
-		Token:        st.token,
-		Scope:        st.scope,
-		StartedAt:    st.startedAt,
-		DeadlineAt:   st.deadlineAt,
-		RemainingSec: int(m.window.Seconds()),
-	}, nil
+// FinishApply starts the full confirmation window only after all writes and reloads succeeded.
+func (m *Manager) FinishApply(token string) (*model.RollbackStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.pending
+	if st == nil || st.token != token || !st.applying {
+		return nil, errors.New("配置未处于生效阶段")
+	}
+	st.applying = false
+	st.startedAt = time.Now()
+	st.deadlineAt = st.startedAt.Add(m.window)
+	st.timer = time.AfterFunc(m.window, func() { _ = m.Rollback(token) })
+	return m.statusLocked(), nil
+}
+
+func snapshot(dir, cfg, init, keys, sysDir string) (files []fileSnapshot, sysfs []sysfsSnapshot, err error) {
+	if err = os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return
+	}
+	if err = os.Mkdir(dir, 0o700); err != nil {
+		return
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+
+	for _, t := range []struct{ src, key string }{
+		{filepath.Join(cfg, "network"), "network"},
+		{filepath.Join(cfg, "pon"), "pon"},
+		{filepath.Join(cfg, "system"), "system"},
+		{filepath.Join(cfg, "dropbear"), "dropbear"},
+		{keys, "authorized_keys"},
+		{init, "iptv-mcast-iso"},
+	} {
+		f := fileSnapshot{SrcPath: t.src, SnapKey: t.key}
+		info, statErr := os.Lstat(t.src)
+		if statErr == nil {
+			if !info.Mode().IsRegular() {
+				return nil, nil, fmt.Errorf("配置路径非普通文件: %s", t.src)
+			}
+			f.Existed = true
+			f.Mode = info.Mode().Perm()
+			data, readErr := os.ReadFile(t.src)
+			if readErr != nil {
+				return nil, nil, readErr
+			}
+			if err = os.WriteFile(filepath.Join(dir, t.key), data, 0o600); err != nil {
+				return
+			}
+		} else if !os.IsNotExist(statErr) {
+			return nil, nil, statErr
+		}
+		files = append(files, f)
+	}
+	for _, param := range []string{"l2br_epon_untagged", "l2br_gpon_untagged"} {
+		ss := sysfsSnapshot{Path: filepath.Join(sysDir, param)}
+		if data, readErr := os.ReadFile(ss.Path); readErr == nil {
+			ss.Existed = true
+			ss.Value = strings.TrimSpace(string(data))
+		} else if !os.IsNotExist(readErr) {
+			return nil, nil, readErr
+		}
+		sysfs = append(sysfs, ss)
+	}
+	meta, err := json.MarshalIndent(struct {
+		Files []fileSnapshot  `json:"files"`
+		Sysfs []sysfsSnapshot `json:"sysfs"`
+	}{files, sysfs}, "", "  ")
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, "meta.json"), meta, 0o600)
+	}
+	return
 }
 
 func (m *Manager) Confirm(token string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.pending == nil {
+	st := m.pending
+	if st == nil {
+		m.mu.Unlock()
 		return fmt.Errorf("当前没有待确认的配置变更")
 	}
-	if token != "" && token != m.pending.token {
+	if token == "" || token != st.token {
+		m.mu.Unlock()
 		return fmt.Errorf("确认令牌不匹配")
 	}
-	if m.pending.timer != nil {
-		m.pending.timer.Stop()
+	if st.applying {
+		m.mu.Unlock()
+		return errors.New("配置尚未生效，无法确认")
 	}
-	if !m.mock && !m.readOnly && m.pending.snapDir != "" {
-		_ = os.RemoveAll(m.pending.snapDir)
+	if st.restoring || st.failed || !time.Now().Before(st.deadlineAt) {
+		m.mu.Unlock()
+		return fmt.Errorf("已进入回滚流程，无法确认")
+	}
+	if st.timer != nil {
+		st.timer.Stop()
 	}
 	m.pending = nil
+	m.mu.Unlock()
+	if !m.mock && !m.readOnly {
+		return os.RemoveAll(st.snapDir)
+	}
 	return nil
 }
 
-func (m *Manager) Rollback(token string) error {
+func (m *Manager) Rollback(token string) error   { return m.rollback(token, false) }
+func (m *Manager) AbortApply(token string) error { return m.rollback(token, true) }
+func (m *Manager) rollback(token string, abort bool) error {
 	m.mu.Lock()
 	st := m.pending
 	if st == nil {
 		m.mu.Unlock()
 		return nil
 	}
-	if token != "" && token != st.token {
+	if token == "" || token != st.token {
 		m.mu.Unlock()
 		return fmt.Errorf("回滚令牌不匹配")
 	}
+	if st.applying != abort {
+		m.mu.Unlock()
+		return errors.New("配置阶段已变化，请刷新后重试")
+	}
+	st.applying = false
+	if st.restoring {
+		m.mu.Unlock()
+		return fmt.Errorf("正在回滚配置")
+	}
+	st.restoring = true
 	if st.timer != nil {
 		st.timer.Stop()
 	}
 	run := m.run
-	iptvInitPath := m.iptvInitPath
-	m.pending = nil
 	m.mu.Unlock()
-
 	if st.onRollback != nil {
 		st.onRollback()
 	}
-	if !m.mock && !m.readOnly && st.snapDir != "" {
-		for _, f := range st.files {
-			if f.Existed {
-				if data, err := os.ReadFile(filepath.Join(st.snapDir, f.SnapKey)); err == nil {
-					mode := f.Mode
-					if mode == 0 {
-						mode = 0o644
-					}
-					if f.SnapKey == "authorized_keys" {
-						mode = 0o600
-						_ = os.MkdirAll(filepath.Dir(f.SrcPath), 0o700)
-					} else {
-						_ = os.MkdirAll(filepath.Dir(f.SrcPath), 0o755)
-					}
-					_ = os.WriteFile(f.SrcPath, data, mode)
-					_ = os.Chmod(f.SrcPath, mode)
-				}
-			} else {
-				if f.SnapKey == "iptv-mcast-iso" {
-					if _, err := os.Stat(f.SrcPath); err == nil {
-						_, _ = run(f.SrcPath, "disable")
-					}
-					_, _ = run("nft", "delete", "table", "bridge", "iptv_mcast_iso")
-				}
-				_ = os.Remove(f.SrcPath)
-			}
+	var err error
+	if !m.mock && !m.readOnly {
+		err = st.restore(run)
+		if err == nil {
+			err = os.RemoveAll(st.snapDir)
 		}
-		for _, s := range st.sysfs {
-			if s.Existed {
-				_ = os.WriteFile(s.Path, []byte(s.Value+"\n"), 0o644)
-			}
-		}
-
-		switch st.domain {
-		case "all":
-			_, _ = run("/etc/init.d/network", "reload")
-			if _, err := os.Stat(iptvInitPath); err == nil {
-				_, _ = run(iptvInitPath, "start")
-			}
-			_, _ = run("/etc/init.d/zte-pond", "restart")
-			_, _ = run("/etc/init.d/sysntpd", "restart")
-			_, _ = run("/etc/init.d/dropbear", "restart")
-		case "ssh":
-			_, _ = run("/etc/init.d/dropbear", "restart")
-		case "ntp":
-			_, _ = run("/etc/init.d/sysntpd", "restart")
-		case "pon":
-			_, _ = run("/etc/init.d/network", "reload")
-			_, _ = run("/etc/init.d/zte-pond", "restart")
-		default: // bridge
-			_, _ = run("/etc/init.d/network", "reload")
-			if _, err := os.Stat(iptvInitPath); err == nil {
-				_, _ = run(iptvInitPath, "start")
-			}
-		}
-		_ = os.RemoveAll(st.snapDir)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		st.restoring = false
+		st.failed = true
+		return fmt.Errorf("回滚未完成，请重试: %w", err)
+	}
+	m.pending = nil
 	return nil
+}
+
+// Restore only files touched by this transaction.
+func (st *pendingState) affects(key string) bool {
+	switch key {
+	case "dropbear", "authorized_keys":
+		return st.domain == "all" || st.domain == "ssh"
+	case "system":
+		return st.domain == "all" || st.domain == "ntp"
+	case "network":
+		return st.domain == "all" || st.domain == "bridge" || st.domain == "pon"
+	case "pon":
+		return st.domain == "all" || st.domain == "pon"
+	case "iptv-mcast-iso":
+		return st.domain == "all" || st.domain == "bridge"
+	}
+	return false
+}
+
+func restoreFile(f fileSnapshot, dir string) error {
+	if !f.Existed {
+		err := os.Remove(f.SrcPath)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, f.SnapKey))
+	if err != nil {
+		return err
+	}
+	parent := filepath.Dir(f.SrcPath)
+	mode := os.FileMode(0o755)
+	if f.SnapKey == "authorized_keys" {
+		mode = 0o700
+		f.Mode = 0o600
+	}
+	if err = os.MkdirAll(parent, mode); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(parent, ".modemlab-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Chmod(f.Mode)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), f.SrcPath)
+}
+
+func (st *pendingState) restore(run Runner) error {
+	var errs []error
+	check := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	command := func(name string, args ...string) {
+		if _, err := run(name, args...); err != nil {
+			check(fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err))
+		}
+	}
+	var init string
+	for _, f := range st.files {
+		if !st.affects(f.SnapKey) {
+			continue
+		}
+		if f.SnapKey == "iptv-mcast-iso" {
+			if f.Existed {
+				init = f.SrcPath
+			} else if _, err := os.Stat(f.SrcPath); err == nil {
+				if _, err = run(f.SrcPath, "disable"); err != nil {
+					check(err)
+					continue
+				}
+				if out, err := run("nft", "delete", "table", "bridge", "iptv_mcast_iso"); err != nil && !strings.Contains(out, "No such file or directory") {
+					check(err)
+					continue
+				}
+			} else if !os.IsNotExist(err) {
+				check(err)
+				continue
+			}
+		}
+		if err := restoreFile(f, st.snapDir); err != nil {
+			check(err)
+			continue
+		}
+		// Uncommitted UCI changes otherwise override the restored config.
+		if f.Existed && f.SnapKey != "authorized_keys" && f.SnapKey != "iptv-mcast-iso" {
+			out, err := run("uci", "changes", f.SnapKey)
+			if err != nil {
+				check(err)
+			} else if strings.TrimSpace(out) != "" {
+				command("uci", "revert", f.SnapKey)
+			}
+		}
+	}
+	if st.affects("iptv-mcast-iso") {
+		for _, ss := range st.sysfs {
+			if ss.Existed {
+				check(os.WriteFile(ss.Path, []byte(ss.Value+"\n"), 0o644))
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	if st.affects("network") {
+		command("/etc/init.d/network", "reload")
+	}
+	if init != "" {
+		command(init, "start")
+	}
+	if st.affects("pon") {
+		command("/etc/init.d/zte-pond", "restart")
+	}
+	if st.affects("system") {
+		command("/etc/init.d/sysntpd", "restart")
+	}
+	if st.affects("dropbear") {
+		command("/etc/init.d/dropbear", "restart")
+	}
+	return errors.Join(errs...)
 }
 
 func randomToken() string {

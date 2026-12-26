@@ -7,7 +7,17 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"modemlab/internal/model"
 )
+
+func (m *Manager) Begin(scope string, onRollback func()) (*model.RollbackStatus, error) {
+	st, err := m.BeginApplying(scope, onRollback)
+	if err != nil {
+		return nil, err
+	}
+	return m.FinishApply(st.Token)
+}
 
 func TestManagerConfirmAndTokenMismatch(t *testing.T) {
 	m := NewManager(true, false)
@@ -211,17 +221,13 @@ func TestTimeoutAutoRollback(t *testing.T) {
 		t.Fatalf("timeout waiting for auto-rollback")
 	}
 
-	// Wait briefly for post-callback file restore & service restarts
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		got, _ := os.ReadFile(filepath.Join(etcDir, "pon"))
-		cmdMu.Lock()
-		joined := strings.Join(cmds, "\n")
-		cmdMu.Unlock()
-		if string(got) == "orig-pon" && strings.Contains(joined, "/etc/init.d/zte-pond restart") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Wait for the atomic replacement to finish before opening the target on Windows.
+	deadline := time.Now().Add(2 * time.Second)
+	for m.Status() != nil && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if st := m.Status(); st != nil {
+		t.Fatalf("rollback did not complete: %s", st.Phase)
 	}
 	got, _ := os.ReadFile(filepath.Join(etcDir, "pon"))
 	if string(got) != "orig-pon" {
@@ -284,7 +290,7 @@ func TestSSHDomainAndAllDomainRollback(t *testing.T) {
 	sshJoined := strings.Join(cmds, "\n")
 	cmds = nil
 	cmdMu.Unlock()
-	if strings.TrimSpace(sshJoined) != "/etc/init.d/dropbear restart" {
+	if strings.TrimSpace(sshJoined) != "uci changes\nuci changes dropbear\n/etc/init.d/dropbear restart" {
 		t.Fatalf("expected only dropbear restart on ssh rollback, got:\n%s", sshJoined)
 	}
 
@@ -309,5 +315,161 @@ func TestSSHDomainAndAllDomainRollback(t *testing.T) {
 		if !strings.Contains(allJoined, want) {
 			t.Fatalf("missing %q in all-domain rollback commands:\n%s", want, allJoined)
 		}
+	}
+}
+
+func TestSnapshotFailuresRetainPendingForRetry(t *testing.T) {
+	base := t.TempDir()
+	m := NewManager(false, false)
+	m.SetPaths(filepath.Join(base, "snap"), base, filepath.Join(base, "iptv"), base)
+	m.SetAuthKeysPath(filepath.Join(base, "keys"))
+	m.SetRunner(func(string, ...string) (string, error) { return "", nil })
+	cfg := filepath.Join(base, "system")
+	if err := os.Mkdir(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Begin("ntp", nil); err == nil || m.Status() != nil {
+		t.Fatal("bad source must abort before publishing a transaction")
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(cfg, "original")
+	st, err := m.Begin("ntp", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(cfg, "changed")
+	snap := filepath.Join(base, "snap", st.Token, "system")
+	assertRetry := func() {
+		t.Helper()
+		if err := m.Rollback(st.Token); err == nil || m.Status() == nil {
+			t.Fatal("failed rollback must keep pending")
+		}
+		if err := m.Confirm(st.Token); err == nil {
+			t.Fatal("must not confirm failed rollback")
+		}
+		if _, err := m.Begin("ssh", nil); err == nil {
+			t.Fatal("previous recovery still pending")
+		}
+		if _, err := m.ReserveMaintenance(); err == nil {
+			t.Fatal("maintenance must wait for recovery")
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(snap), "meta.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(snap); err != nil {
+		t.Fatal(err)
+	}
+	assertRetry()
+	if got, err := os.ReadFile(cfg); err != nil || string(got) != "changed" {
+		t.Fatalf("unreadable backup changed current file: %q %v", got, err)
+	}
+	write(snap, "original")
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	assertRetry()
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	m.SetRunner(func(name string, args ...string) (string, error) {
+		if name == "/etc/init.d/sysntpd" {
+			if _, err := m.Begin("ssh", nil); err == nil {
+				t.Fatal("must exclude writes during recovery")
+			}
+			if err := m.Confirm(st.Token); err == nil {
+				t.Fatal("must exclude confirmation during recovery")
+			}
+			return "", os.ErrPermission
+		}
+		return "", nil
+	})
+	assertRetry()
+	m.SetRunner(func(string, ...string) (string, error) { return "", nil })
+	if err := m.Rollback(st.Token); err != nil || m.Status() != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+	if got, err := os.ReadFile(cfg); err != nil || string(got) != "original" {
+		t.Fatalf("original not recovered: %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Dir(snap)); !os.IsNotExist(err) {
+		t.Fatal("snapshot not cleaned after retry")
+	}
+}
+
+func TestMaintenanceReservation(t *testing.T) {
+	m := NewManager(true, false)
+	release, err := m.ReserveMaintenance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Begin("ssh", nil); err == nil {
+		t.Fatal("write during maintenance")
+	}
+	if _, err := m.ReserveMaintenance(); err == nil {
+		t.Fatal("overlapping maintenance")
+	}
+	release()
+	next, err := m.ReserveMaintenance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if _, err := m.Begin("ssh", nil); err == nil {
+		t.Fatal("stale release dropped newer reservation")
+	}
+	next()
+	st, err := m.Begin("ssh", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReserveMaintenance(); err == nil {
+		t.Fatal("maintenance during pending change")
+	}
+	if err := m.Confirm(st.Token); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUncommittedChangesBlockSnapshot(t *testing.T) {
+	m := NewManager(false, false)
+	m.SetRunner(func(string, ...string) (string, error) { return "network.lan.proto=static", nil })
+	if _, err := m.BeginApplying("bridge", nil); err == nil || m.Status() != nil {
+		t.Fatal("pre-existing UCI changes must not be overwritten")
+	}
+}
+
+func TestConfirmationWindowStartsAfterReload(t *testing.T) {
+	m := NewManager(true, false)
+	m.SetWindow(30 * time.Millisecond)
+	st, err := m.BeginApplying("bridge", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := m.Status(); got == nil || got.Phase != "applying" || !got.DeadlineAt.IsZero() {
+		t.Fatalf("premature countdown: %+v", got)
+	}
+	ready, err := m.FinishApply(st.Token)
+	if err != nil || ready.Phase != "ready" || ready.DeadlineAt.Sub(ready.StartedAt) != 30*time.Millisecond {
+		t.Fatalf("bad window: %+v %v", ready, err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for m.Status() != nil && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if m.Status() != nil {
+		t.Fatal("timeout did not roll back")
 	}
 }

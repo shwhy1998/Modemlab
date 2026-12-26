@@ -153,6 +153,7 @@ type ApplyResponse struct {
 }
 
 type RollbackStatus struct {
+	Phase        string    `json:"phase"`
 	Pending      bool      `json:"pending"`
 	Token        string    `json:"token"`
 	Scope        string    `json:"scope"`
