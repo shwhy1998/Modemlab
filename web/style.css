@@ -1202,28 +1202,128 @@ html[data-tab="system"] #tab-system { display: block; }
 .setting-ctrl-ntp .ctrl-input { flex: 1; min-width: 0; }
 .setting-ctrl-ntp .btn { flex-shrink: 0; padding: 6px 12px; }
 
-.diag-head-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
-#diagTabs { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
-#diagTabs .seg-btn { white-space: nowrap; flex-shrink: 0; }
+/* Tab 5: Diagnostics & Logs (4-Card Summary + Two-Tier Toolbar + Flat Bento Workspace) */
+.diag-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.diag-stat {
+  appearance: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.diag-stat:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-alt);
+}
+.diag-stat.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.diag-stat:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
 
-.diag-filter-bar {
+.diag-toolbar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.diag-bar-top {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  min-height: 46px;
+}
+.diag-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: thin;
+}
+.diag-tab {
+  appearance: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 11px 12px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.diag-tab:hover { color: var(--ink); }
+.diag-tab.is-on {
+  color: var(--accent);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.diag-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 6px 0;
+}
+
+.diag-bar-sub {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
-  padding: 8px 12px;
+  padding: 8px 16px;
   background: var(--surface-alt);
-  border: 1px solid var(--border);
-  border-radius: 8px;
   flex-wrap: wrap;
+  min-height: 42px;
 }
+.diag-sub-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+.diag-stamp {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.diag-sub-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
 .diag-filter-group {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  width: 100%;
+  width: auto;
 }
 .diag-select {
   width: auto;
@@ -1255,9 +1355,25 @@ html[data-tab="system"] #tab-system { display: block; }
   min-height: 220px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
   overflow: auto;
 }
+.diag-bento {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+.diag-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.diag-card .card-head { margin-bottom: 2px; }
+.diag-kv-grid.diag-kv-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.diag-log-card { flex: 1; min-height: 260px; }
 .diag-section {
   flex-shrink: 0;
   background: var(--surface-alt);
@@ -1488,7 +1604,7 @@ html[data-tab="system"] #tab-system { display: block; }
 
 @media (max-width: 1080px) {
   .kpi-row, .pon-mode-row { grid-template-columns: repeat(2, 1fr); }
-  .dash-grid, .bento-2, .bento-main-side, .bento-side-main { grid-template-columns: 1fr; }
+  .dash-grid, .bento-2, .bento-main-side, .bento-side-main, .diag-bento { grid-template-columns: 1fr; }
   .reg-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reg-arrow { display: none; }
 }
@@ -1520,10 +1636,11 @@ html[data-tab="system"] #tab-system { display: block; }
 
 @media (max-width: 760px) {
   .diag-kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #tab-diag .card-head { flex-direction: column; align-items: stretch; gap: 10px; }
-  .diag-head-left { flex-direction: column; align-items: stretch; gap: 10px; }
-  #diagTabs { width: 100%; }
-  #tab-diag .head-actions { width: 100%; flex-wrap: wrap; }
+  .diag-bar-top { flex-direction: column; align-items: stretch; padding: 0 12px; gap: 0; }
+  .diag-tabs { width: 100%; border-bottom: 1px solid var(--border); }
+  .diag-bar-actions { justify-content: flex-end; padding: 8px 0; flex-wrap: wrap; }
+  .diag-bar-sub { padding: 8px 12px; gap: 8px; }
+  .diag-sub-right { width: 100%; justify-content: flex-start; }
   .app-shell { flex-direction: column; }
   .sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
   .sb-nav { flex-direction: row; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; padding-bottom: 4px; }
@@ -1532,6 +1649,7 @@ html[data-tab="system"] #tab-system { display: block; }
   .sb-footer { flex-direction: row; align-items: center; justify-content: space-between; }
   .reg-pipeline { grid-template-columns: 1fr; }
   .kpi-row, .pon-mode-row { grid-template-columns: 1fr; }
+  .diag-summary-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .setting-row { flex-direction: column; align-items: stretch; gap: 8px; }
   .setting-ctrl { width: 100%; }
   .flow-diagram { grid-template-columns: 1fr; }
@@ -1540,6 +1658,7 @@ html[data-tab="system"] #tab-system { display: block; }
 }
 
 @media (max-width: 480px) {
+  .diag-summary-row { grid-template-columns: 1fr; }
   .port-bay { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -1668,16 +1787,22 @@ html[data-tab="system"] #tab-system { display: block; }
 
   /* Security, Diagnostics & System Maintenance stretch cleanly to exact 100vh */
   #tab-security .sys-layout,
-  #tab-diag .sys-layout,
   #tab-system .sys-layout {
     flex: 1;
     min-height: 0;
     gap: 14px;
   }
-  #tab-security .pon-mode-row {
+  #tab-diag .diag-layout {
+    flex: 1;
+    min-height: 0;
+    gap: 14px;
+  }
+  #tab-security .pon-mode-row,
+  #tab-diag .diag-summary-row {
     flex-shrink: 0;
   }
-  #tab-security .stat-card {
+  #tab-security .stat-card,
+  #tab-diag .stat-card {
     min-height: 98px;
     padding: 14px 18px;
   }
@@ -1719,14 +1844,10 @@ html[data-tab="system"] #tab-system { display: block; }
     white-space: pre;
     overflow-x: auto;
   }
-  #tab-diag .sys-diag-card {
-    flex: 1;
-    min-height: 0;
-    padding: 16px 20px;
-  }
   #tab-diag .diag-rich,
   #tab-diag .diag-viewer {
+    flex: 1;
     min-height: 0;
-    height: 100%;
+    overflow-y: auto;
   }
 }

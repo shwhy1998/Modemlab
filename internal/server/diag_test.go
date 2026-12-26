@@ -68,11 +68,11 @@ func TestDiagEndpointsAndAssets(t *testing.T) {
 	}
 
 	// Static assets embedded
-	for _, path := range []string{"/onu.js", "/onu.css"} {
+	for _, path := range []string{"/", "/app.js", "/style.css", "/onu.js", "/onu.css"} {
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
-			t.Fatalf("expected 200 non-empty %s, got %d", path, rec.Code)
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("expected 200 non-empty %s with no-store, got status=%d len=%d cache=%q", path, rec.Code, rec.Body.Len(), rec.Header().Get("Cache-Control"))
 		}
 	}
 }
