@@ -320,12 +320,16 @@
     if (d.rollback && d.rollback.pending) {
       currentRollbackToken = d.rollback.token;
       const sec = Math.max(0, Number(d.rollback.remaining_sec) || 0);
-      $("rollbackSec").textContent = `${sec}s`;
-      $("rollbackScope").textContent = `${d.rollback.scope}待确认`;
+      const phase = d.rollback.phase || "ready";
+      const label = { applying: "正在生效", restoring: "正在回滚", failed: "回滚失败，请重试", ready: "待确认" };
+      $("btnConfirmApply").disabled = phase !== "ready";
+      $("btnManualRollback").disabled = phase !== "ready" && phase !== "failed";
+      $("rollbackSec").textContent = phase === "ready" ? `${sec}s` : "";
+      $("rollbackScope").textContent = d.rollback.scope + (label[phase] || "");
       $("rollbackProg").style.width = `${Math.min(100, (sec / 60) * 100)}%`;
       $("headerMeta").hidden = true;
       rbBar.hidden = false;
-      rbProgWrap.hidden = false;
+      rbProgWrap.hidden = phase !== "ready";
     } else {
       currentRollbackToken = "";
       $("headerMeta").hidden = false;
@@ -933,13 +937,17 @@
 
   function findPonConflict(draft, excludeIdx) {
     if (!currentBridgeCfg || !Array.isArray(currentBridgeCfg.bridges)) return null;
-    const ponEp = (br) => (br.pon_mode === "vlan" && Number(br.pon_vlan) > 0 ? `pon.${Number(br.pon_vlan)}` : "pon");
-    const target = ponEp(draft);
+    const endpoints = (br) => {
+      const primary = br.pon_mode === "vlan" && Number(br.pon_vlan) > 0 ? `pon.${Number(br.pon_vlan)}` : "pon";
+      return br.mcast_vlan > 0 ? [primary, `pon.${Number(br.mcast_vlan)}`] : [primary];
+    };
+    const targets = endpoints(draft);
+    if (targets[0] === targets[1]) return { ep: targets[0], owner: "本通道的单播业务" };
     for (let i = 0; i < currentBridgeCfg.bridges.length; i++) {
       if (i === excludeIdx) continue;
-      if (ponEp(currentBridgeCfg.bridges[i]) === target) {
-        return { ep: target, owner: currentBridgeCfg.bridges[i].name };
-      }
+      const other = currentBridgeCfg.bridges[i];
+      const clash = endpoints(other).find((ep) => targets.includes(ep));
+      if (clash) return { ep: clash, owner: other.name };
     }
     return null;
   }

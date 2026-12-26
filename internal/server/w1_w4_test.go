@@ -562,7 +562,7 @@ func TestDropbearSSHConfigAndEndpoints(t *testing.T) {
 	// 2. Setup non-mock store with fake UCI runner & temp authorized_keys path
 	tmp := t.TempDir()
 	authKeysPath := filepath.Join(tmp, "dropbear", "authorized_keys")
-	validKey := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockTestPublicKeyMaterialForUnitTestOnly test@modemlab"
+	validKey := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJO7vmkqceF6GVAv8IflVkCwI5zzlY4i6AzNa/VgAvQ9 test@modemlab"
 
 	var calls [][]string
 	makeRunner := func() config.CmdRunner {
@@ -607,6 +607,9 @@ func TestDropbearSSHConfigAndEndpoints(t *testing.T) {
 	// 3. Non-readonly mode: validation, anti-lockout guard, and real command array execution + 0600 write
 	calls = nil
 	rwSrv, _ := newTestServer(false, false)
+	rwSrv.rb.SetPaths(filepath.Join(tmp, "snaps"), tmp, filepath.Join(tmp, "init"), tmp)
+	rwSrv.rb.SetAuthKeysPath(authKeysPath)
+	rwSrv.rb.SetRunner(apply.Runner(makeRunner()))
 	rwSrv.store.SetRunner(makeRunner())
 	rwSrv.store.SetAuthKeysPath(authKeysPath)
 	rwH := rwSrv.Handler()
@@ -638,6 +641,7 @@ func TestDropbearSSHConfigAndEndpoints(t *testing.T) {
 		t.Fatalf("expected 200 applied:true, got %d: %s", rec.Code, rec.Body.String())
 	}
 
+	confirmWhenReady(t, rwSrv.rb, rwSrv.rb.Status().Token)
 	// Verify exact uci argument arrays and dropbear restart (and never sh -c)
 	wantSub := []string{
 		"uci set dropbear.main.enable=1",
@@ -832,7 +836,7 @@ func TestSSHRollbackAndBridgeDeferredReloadAndExportImportAndReset(t *testing.T)
 		return "", nil
 	})
 	h := srv.Handler()
-	validKey := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINewTestKeyMaterialForRollback new@host"
+	validKey := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG5ntjPvGD41Rvykwhi2a2sydrNSEDkULxxh8bFAYGQX new@host"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/system/ssh", bytes.NewBufferString(fmt.Sprintf(`{"dry_run":false,"config":{"enabled":true,"port":2222,"password_auth":true,"root_password_auth":true,"authorized_keys":[%q]}}`, validKey))))
 	if rec.Code != http.StatusInternalServerError {
@@ -876,7 +880,7 @@ func TestSSHRollbackAndBridgeDeferredReloadAndExportImportAndReset(t *testing.T)
 	case <-time.After(1 * time.Second):
 		t.Fatalf("expected deferred network reload to execute")
 	}
-	_ = rb.Confirm(brRes.Rollback.Token)
+	confirmWhenReady(t, rb, brRes.Rollback.Token)
 
 	// 3. Export includes ssh; import dry_run=false applies transactionally & rolls back on failure
 	recExp := httptest.NewRecorder()
@@ -913,7 +917,7 @@ func TestSSHRollbackAndBridgeDeferredReloadAndExportImportAndReset(t *testing.T)
 	}
 	var impRes model.ApplyResponse
 	_ = json.Unmarshal(recImpOK.Body.Bytes(), &impRes)
-	_ = rb.Confirm(impRes.Rollback.Token)
+	confirmWhenReady(t, rb, impRes.Rollback.Token)
 
 	// 4. Factory reset: readonly 403, wrong confirm 400, valid RESET runs firstboot -y + reboot
 	roSrv, _ := newTestServer(false, true)

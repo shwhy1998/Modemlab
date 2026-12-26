@@ -49,6 +49,27 @@ network.@device[1].type='normal'
 	}
 }
 
+func TestBridgeVLANRoundTrip(t *testing.T) {
+	for _, ports := range []string{
+		"pon.85 pon.51 lan1.41",
+		"pon.85 pon.51 lan1.51",
+		"pon.85 pon.51 lan1",
+		"pon pon.51 lan1.41",
+	} {
+		t.Run(ports, func(t *testing.T) {
+			out := "network.iptv=device\nnetwork.iptv.name='br-iptv'\nnetwork.iptv.type='bridge'\nnetwork.iptv.ports='" +
+				strings.ReplaceAll(ports, " ", "' '") + "'\n"
+			cfg := parseRealBridgeUCI(out, false, false, model.ManagementConfig{})
+			if len(cfg.Bridges) != 1 {
+				t.Fatalf("unexpected bridges: %+v", cfg.Bridges)
+			}
+			if got := strings.Join(buildBridgeMembers(cfg.Bridges[0]), " "); got != ports {
+				t.Fatalf("rewritten ports = %q, want %q", got, ports)
+			}
+		})
+	}
+}
+
 func TestParsePONDeviceFromNetworkUCI(t *testing.T) {
 	uciOut := `network.@device[0]=device
 network.@device[0].name='br-lan'
@@ -153,6 +174,12 @@ func TestPlanBridgeValidation(t *testing.T) {
 		{"pon vlan out of range", func(c *model.BridgePageConfig) { c.Bridges[1].PONVLAN = 4095 }},
 		{"lan vlan mode missing vlan", func(c *model.BridgePageConfig) { c.Bridges[1].LANVLAN = 0 }},
 		{"mcast vlan out of range", func(c *model.BridgePageConfig) { c.Bridges[1].McastVLAN = 5000 }},
+		{"same bridge unicast and multicast", func(c *model.BridgePageConfig) { c.Bridges[1].McastVLAN = 85 }},
+		{"multicast before unicast", func(c *model.BridgePageConfig) { c.Bridges[0].McastVLAN = 85 }},
+		{"unicast before multicast", func(c *model.BridgePageConfig) {
+			c.Bridges[0].PONMode, c.Bridges[0].PONVLAN = "vlan", 51
+		}},
+		{"duplicate multicast", func(c *model.BridgePageConfig) { c.Bridges[0].McastVLAN = 51 }},
 		{"invalid mgmt ip", func(c *model.BridgePageConfig) { c.Management.IPAddr = "999.1.1.1" }},
 		{"invalid mgmt netmask non-contiguous", func(c *model.BridgePageConfig) { c.Management.Netmask = "255.0.255.0" }},
 		{"invalid mgmt netmask zero", func(c *model.BridgePageConfig) { c.Management.Netmask = "0.0.0.0" }},

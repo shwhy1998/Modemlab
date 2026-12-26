@@ -3,7 +3,12 @@ package config
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
@@ -341,10 +346,11 @@ func parseRealBridgeUCI(out string, eponUntagged, gponUntagged bool, mgmt model.
 			IGMPSnooping: d.igmpSnooping,
 		}
 		var ponVLANs []int
+		hasUntaggedPON := false
 		for _, p := range d.ports {
 			switch {
 			case p == "pon":
-				rule.PONMode = "untagged"
+				hasUntaggedPON = true
 			case strings.HasPrefix(p, "pon."):
 				if vid, err := strconv.Atoi(strings.TrimPrefix(p, "pon.")); err == nil {
 					ponVLANs = append(ponVLANs, vid)
@@ -361,24 +367,15 @@ func parseRealBridgeUCI(out string, eponUntagged, gponUntagged bool, mgmt model.
 				}
 			}
 		}
-		if len(ponVLANs) == 1 {
+		// buildBridgeMembers writes the primary PON endpoint before multicast.
+		// LAN tags are independent and cannot identify the primary VLAN.
+		if !hasUntaggedPON && len(ponVLANs) > 0 {
 			rule.PONMode = "vlan"
 			rule.PONVLAN = ponVLANs[0]
-		} else if len(ponVLANs) >= 2 {
-			rule.PONMode = "vlan"
-			// Match LAN VLAN as primary unicast VLAN when present; other is multicast VLAN.
-			if rule.LANVLAN > 0 {
-				rule.PONVLAN = rule.LANVLAN
-				for _, v := range ponVLANs {
-					if v != rule.LANVLAN {
-						rule.McastVLAN = v
-						break
-					}
-				}
-			} else {
-				rule.PONVLAN = ponVLANs[0]
-				rule.McastVLAN = ponVLANs[1]
-			}
+			ponVLANs = ponVLANs[1:]
+		}
+		if len(ponVLANs) > 0 {
+			rule.McastVLAN = ponVLANs[0]
 		}
 		cfg.Bridges = append(cfg.Bridges, rule)
 	}
@@ -555,7 +552,12 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 			if !isValidVLAN(b.McastVLAN) {
 				return nil, fmt.Errorf("网桥 %s 的组播 VLAN 必须在 1..4094 范围内", b.Name)
 			}
-			members = append(members, fmt.Sprintf("pon.%d", b.McastVLAN))
+			mcastEp := fmt.Sprintf("pon.%d", b.McastVLAN)
+			if prev, exists := usedPONEndpoints[mcastEp]; exists {
+				return nil, fmt.Errorf("光口入站冲突：%s 已被 %s 使用，不能作为 %s 的组播端口", mcastEp, prev, b.Name)
+			}
+			usedPONEndpoints[mcastEp] = b.Name
+			members = append(members, mcastEp)
 		}
 
 		switch b.LANMode {
@@ -697,15 +699,6 @@ func (s *Store) SaveMockNTP(cfg model.NTPConfig) {
 		Enabled: cfg.Enabled,
 		Servers: append([]string(nil), cfg.Servers...),
 	}
-}
-
-var validSSHKeyPrefixes = []string{
-	"ssh-ed25519 ",
-	"ssh-rsa ",
-	"ecdsa-sha2-nistp256 ",
-	"ecdsa-sha2-nistp384 ",
-	"ecdsa-sha2-nistp521 ",
-	"sk-ssh-ed25519@openssh.com ",
 }
 
 // SetAuthKeysPath overrides the authorized_keys file path (for unit testing).
@@ -885,6 +878,65 @@ func (s *Store) GetSSH() model.SSHConfig {
 	return cfg
 }
 
+// SSH strings and mpints have a four-byte big-endian length (RFC 4251).
+// All fields in the supported public key formats must be non-empty.
+func sshField(b *bytes.Buffer) []byte {
+	if b.Len() < 4 {
+		return nil
+	}
+	n := binary.BigEndian.Uint32(b.Next(4))
+	if n == 0 || uint64(n) > uint64(b.Len()) {
+		return nil
+	}
+	return b.Next(int(n))
+}
+
+func positiveMPInt(v []byte) bool {
+	return len(v) > 0 && v[0] < 128 && (v[0] != 0 || len(v) > 1 && v[1] >= 128)
+}
+
+func validSSHKey(kind, encoded string) bool {
+	raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil {
+		return false
+	}
+	b := bytes.NewBuffer(raw)
+	if string(sshField(b)) != kind {
+		return false
+	}
+	switch kind {
+	case "ssh-ed25519", "sk-ssh-ed25519@openssh.com":
+		pub := sshField(b)
+		if len(pub) != ed25519.PublicKeySize || bytes.Equal(pub, make([]byte, ed25519.PublicKeySize)) {
+			return false
+		}
+		if kind == "sk-ssh-ed25519@openssh.com" && len(sshField(b)) == 0 {
+			return false
+		}
+	case "ssh-rsa":
+		e, n := sshField(b), sshField(b)
+		if !positiveMPInt(e) || !positiveMPInt(n) || len(e) > 4 {
+			return false
+		}
+		exponent := new(big.Int).SetBytes(e).Uint64()
+		if exponent < 3 || exponent%2 == 0 || new(big.Int).SetBytes(n).BitLen() < 1024 || n[len(n)-1]%2 == 0 {
+			return false
+		}
+	case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521":
+		name := string(sshField(b))
+		if kind != "ecdsa-sha2-"+name {
+			return false
+		}
+		curves := map[string]ecdh.Curve{"nistp256": ecdh.P256(), "nistp384": ecdh.P384(), "nistp521": ecdh.P521()}
+		if _, err := curves[name].NewPublicKey(sshField(b)); err != nil {
+			return false
+		}
+	default:
+		return false
+	}
+	return b.Len() == 0
+}
+
 func cleanAndValidateSSHKeys(keys []string) ([]string, error) {
 	cleaned := make([]string, 0, len(keys))
 	for idx, raw := range keys {
@@ -897,19 +949,10 @@ func cleanAndValidateSSHKeys(keys []string) ([]string, error) {
 		if k == "" {
 			continue
 		}
-		validPrefix := false
-		for _, p := range validSSHKeyPrefixes {
-			if strings.HasPrefix(k, p) {
-				validPrefix = true
-				break
-			}
-		}
-		if !validPrefix {
-			return nil, fmt.Errorf("第 %d 条 SSH 公钥前缀不合法（需以 ssh-ed25519 / ssh-rsa / ecdsa-sha2-* / sk-ssh-ed25519@openssh.com 开头）", idx+1)
-		}
-		fields := strings.Fields(k)
-		if len(fields) < 2 || len(fields[1]) < 16 {
-			return nil, fmt.Errorf("第 %d 条 SSH 公钥内容不完整", idx+1)
+		kind, rest, _ := strings.Cut(k, " ")
+		encoded, _, _ := strings.Cut(strings.TrimLeft(rest, " "), " ")
+		if !validSSHKey(kind, encoded) {
+			return nil, fmt.Errorf("第 %d 条 SSH 公钥类型不支持或内容损坏，请粘贴完整的 OpenSSH 公钥", idx+1)
 		}
 		cleaned = append(cleaned, k)
 	}
