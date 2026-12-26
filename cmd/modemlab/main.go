@@ -59,6 +59,9 @@ func main() {
 	}
 
 	col := collector.New(*mockMode, appVersion)
+	sampleCtx, stopSampling := context.WithCancel(context.Background())
+	defer stopSampling()
+	go col.RunHistory(sampleCtx)
 	store := config.NewStore(*mockMode)
 	rb := apply.NewManager(*mockMode, *readOnly)
 	srv := server.New(col, store, rb, *mockMode, *readOnly)
@@ -94,6 +97,7 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	<-sigCh
+	stopSampling()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

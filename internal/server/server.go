@@ -24,6 +24,7 @@ const (
 )
 
 type Server struct {
+	diagMu   sync.Mutex
 	col      *collector.Collector
 	store    *config.Store
 	rb       *apply.Manager
@@ -123,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/apply/confirm", s.handleConfirm)
 	mux.HandleFunc("/api/v1/apply/rollback", s.handleRollback)
 	mux.HandleFunc("/api/v1/system/diag", s.handleDiag)
+	mux.HandleFunc("/api/v1/system/diag/frames", s.handleDiag)
+	mux.HandleFunc("/api/v1/system/diag/iptv", s.handleDiag)
 	mux.HandleFunc("/api/v1/system/ntp", s.handleNTP)
 	mux.HandleFunc("/api/v1/system/ssh", s.handleSSH)
 	mux.HandleFunc("/api/v1/system/export", s.handleExport)
@@ -403,7 +406,32 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.col.CollectDiag())
+	if !s.diagMu.TryLock() {
+		writeErr(w, http.StatusTooManyRequests, "诊断采集中，请稍后刷新")
+		return
+	}
+	defer s.diagMu.Unlock()
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/api/v1/system/diag/frames" {
+		writeJSON(w, http.StatusOK, s.col.CollectFrames())
+		return
+	}
+	iptv := s.col.CollectIPTV(s.store.GetBridge(model.PPUStatus{}))
+	if r.URL.Path == "/api/v1/system/diag/iptv" {
+		writeJSON(w, http.StatusOK, struct {
+			collector.IPTVReport
+			At int64 `json:"at"`
+		}{iptv, time.Now().Unix()})
+		return
+	}
+	raw := s.col.CollectDiag()
+	writeJSON(w, http.StatusOK, struct {
+		model.DiagResponse
+		ONU     collector.ONUReport       `json:"onu"`
+		IPTV    collector.IPTVReport      `json:"iptv"`
+		History []collector.OpticalSample `json:"history"`
+		At      int64                     `json:"at"`
+	}{raw, s.col.CollectONUFromStatus(raw.PONRaw), iptv, s.col.History(), time.Now().Unix()})
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {

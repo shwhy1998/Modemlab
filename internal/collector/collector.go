@@ -26,12 +26,20 @@ type netSample struct {
 }
 
 type Collector struct {
+	history    opticalHistory
 	mock       bool
 	appVersion string
 
-	mu         sync.Mutex
-	prevNet    map[string]netSample
-	mockTick   int64
+	ponMu    sync.Mutex
+	mu       sync.Mutex
+	prevNet  map[string]netSample
+	mockTick int64
+}
+
+func (c *Collector) runPONCmd(name string, args ...string) (string, error) {
+	c.ponMu.Lock()
+	defer c.ponMu.Unlock()
+	return runCmd(name, args...)
 }
 
 func New(mock bool, appVersion string) *Collector {
@@ -68,13 +76,52 @@ func (c *Collector) CollectPPU() model.PPUStatus {
 func (c *Collector) CollectDiag() model.DiagResponse {
 	if c.mock {
 		return model.DiagResponse{
-			PONRaw: "{\n  \"mode\": \"10gepon_asym\",\n  \"link_state\": \"EPON_LINK_UP\",\n  \"auth_state\": \"authenticated\",\n  \"llid\": \"0x000c\",\n  \"rx_power_dbm\": -16.52,\n  \"tx_power_dbm\": 1.70,\n  \"temp_c\": 58.54,\n  \"crc32\": 0,\n  \"eop_err\": 0\n}",
+			PONRaw: `{
+  "schema_version": 2,
+  "driver": {
+    "mode": "10gepon",
+    "onu_state": "EPON_LINK_UP",
+    "onu_id": "12 (0x000c)",
+    "init_stage": "ready",
+    "tx_enabled": true,
+    "rx_los": false,
+    "service_ready": true,
+    "epon": {
+      "assigned_llid": "0x000c",
+      "fec_rx_en": true,
+      "rx_crc32_errs": 0,
+      "eop_err_cnt": 0
+    }
+  },
+  "optical": {
+    "ddm_valid": true,
+    "rx_power_dbm": -16.52,
+    "tx_power_dbm": 1.7,
+    "temp_c": 58.5,
+    "vcc_v": 3.29,
+    "tx_bias_ma": 14.2,
+    "calib_status": "already_calibrated"
+  },
+  "pond": {
+    "protocol": "epon_oam",
+    "oam_profile": "ctc",
+    "authentication_meaning": "authenticated",
+    "rx_messages": 401,
+    "tx_messages": 799,
+    "parse_errors": 0
+  },
+  "l2br": {
+    "active_count": 2,
+    "fdb_hw_programmed": 25,
+    "fdb_cache_used": 29
+  }
+}`,
 			PPURaw: "ppu_armed=1 d13u_armed=1 vid_key_active=1 active_wan_port=6 active_count=2 pon_active_count=2 fdb_cache=29 fdb_hw=25 ovf=0\nslot[0]: br-iptv mode=pon pon=pon.85 mcast=pon.51 lan=lan1.85 fdb_sw=4 fdb_hw=0\nslot[1]: br-lan mode=pon-untagged l3=1 pon=pon lan=lan1 fdb_sw=25 fdb_hw=25",
 			NetRaw: "pon: UP 10000Mb/s full\nlan1: UP 2500Mb/s full\nbr-lan: UP\nbr-iptv: UP",
 			LogRaw: "Thu Dec 24 21:50:02 2026 daemon.info sysntpd: time synchronized with 192.168.1.2 (offset +0.001s)\nThu Dec 24 21:52:14 2026 kern.info npu_pon: 10gepon_asym EPON_LINK_UP LLID=0x000c CTC authenticated\nThu Dec 24 21:52:15 2026 kern.info zx279133-l2br: slot[0] br-iptv pon.85+pon.51 -> lan1.85 PPU armed\nThu Dec 24 21:52:15 2026 kern.info zx279133-l2br: slot[1] br-lan pon -> lan1 (pon-untagged) D13U armed\nThu Dec 24 21:52:16 2026 user.notice iptv-mcast-iso: nftables bridge mcast anti-loopback active on VLAN 51\nThu Dec 24 21:58:40 2026 daemon.info modemlab: HTTP console listening on :8080 (F7005TV3 pure-bridge mode)",
 		}
 	}
-	ponOut, _ := runCmd("zte-ponctl", "status-json")
+	ponOut, _ := c.runPONCmd("zte-ponctl", "status-json")
 	ppuBytes, _ := os.ReadFile("/sys/kernel/debug/zx279133-l2br")
 	netOut, _ := runCmd("ip", "-br", "link")
 	logOut, _ := runCmd("logread", "-l", "120")
@@ -184,7 +231,7 @@ func formatTimezone(zonename, etcTZ string) string {
 }
 
 func (c *Collector) collectPON() model.PONStatus {
-	out, err := runCmd("zte-ponctl", "status-json")
+	out, err := c.runPONCmd("zte-ponctl", "status-json")
 	if err != nil || strings.TrimSpace(out) == "" {
 		return model.PONStatus{
 			LinkState:    "UNKNOWN",

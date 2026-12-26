@@ -24,6 +24,7 @@
     })();
   </script>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/onu.css">
 </head>
 <body>
   <div class="app-shell">
@@ -783,11 +784,13 @@
                 <div class="diag-head-left">
                   <div>
                     <h2>实时诊断与系统日志</h2>
-                    <p class="sub-note">光口、PPU、网口与系统日志</p>
+                    <p class="sub-note" id="diagStamp">按需读取设备状态</p>
                   </div>
                   <div class="seg-group" id="diagTabs">
-                    <button type="button" class="seg-btn is-on" data-diag="pon">光口驱动</button>
+                    <button type="button" class="seg-btn is-on" data-diag="pon">光链路</button>
+                    <button type="button" class="seg-btn" data-diag="protocol">ONU 协议</button>
                     <button type="button" class="seg-btn" data-diag="ppu">PPU 卸载表</button>
+                    <button type="button" class="seg-btn" data-diag="iptv">IPTV 组播</button>
                     <button type="button" class="seg-btn" data-diag="net">网口链路</button>
                     <button type="button" class="seg-btn" data-diag="log">系统日志</button>
                   </div>
@@ -796,6 +799,7 @@
                   <button type="button" class="btn btn-ghost btn-sm" id="btnDiagMode">原始输出</button>
                   <button type="button" class="btn btn-ghost btn-sm" id="btnCopyDiagSanitized">复制脱敏</button>
                   <button type="button" class="btn btn-ghost btn-sm" id="btnCopyDiag">复制输出</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnExportDiag" disabled>导出脱敏报告</button>
                   <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshDiag">刷新</button>
                 </div>
               </div>
@@ -995,6 +999,7 @@
   </div>
 
   <div class="toast" id="toast" hidden></div>
+  <script src="/onu.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,27 @@
+.onu-section { min-width: 0; }
+.onu-section .diag-section-title,
+.onu-reading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.onu-section .diag-table-wrap {
+  min-height: 0;
+  max-height: 285px;
+  margin-top: 6px;
+}
+.onu-section .diag-table td { white-space: nowrap; }
+.onu-section .diag-table td:last-child { white-space: normal; overflow-wrap: anywhere; }
+.onu-section > .diag-k { margin-top: 6px; }
+.onu-trends {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.onu-trends svg { display: block; width: 100%; height: 48px; }
+@media (max-width: 760px) {
+  .onu-trends { grid-template-columns: 1fr; }
+  .onu-section .diag-table td:last-child { min-width: 100px; }
+}

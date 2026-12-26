@@ -1202,7 +1202,9 @@ html[data-tab="system"] #tab-system { display: block; }
 .setting-ctrl-ntp .ctrl-input { flex: 1; min-width: 0; }
 .setting-ctrl-ntp .btn { flex-shrink: 0; padding: 6px 12px; }
 
-.diag-head-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.diag-head-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+#diagTabs { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
+#diagTabs .seg-btn { white-space: nowrap; flex-shrink: 0; }
 
 .diag-filter-bar {
   display: flex;
@@ -1321,6 +1323,12 @@ html[data-tab="system"] #tab-system { display: block; }
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+}
+.diag-table-wrap.diag-compact {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: 285px;
+  margin-top: 6px;
 }
 .diag-table {
   width: 100%;
@@ -1512,9 +1520,15 @@ html[data-tab="system"] #tab-system { display: block; }
 
 @media (max-width: 760px) {
   .diag-kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #tab-diag .card-head { flex-direction: column; align-items: stretch; gap: 10px; }
+  .diag-head-left { flex-direction: column; align-items: stretch; gap: 10px; }
+  #diagTabs { width: 100%; }
+  #tab-diag .head-actions { width: 100%; flex-wrap: wrap; }
   .app-shell { flex-direction: column; }
   .sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
-  .sb-nav { flex-direction: row; overflow-x: auto; }
+  .sb-nav { flex-direction: row; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; padding-bottom: 4px; }
+  .sb-nav .nav-item { flex-shrink: 0; white-space: nowrap; padding: 8px 12px; gap: 6px; }
+  .sb-nav .nav-item svg { flex-shrink: 0; }
   .sb-footer { flex-direction: row; align-items: center; justify-content: space-between; }
   .reg-pipeline { grid-template-columns: 1fr; }
   .kpi-row, .pon-mode-row { grid-template-columns: 1fr; }

@@ -754,10 +754,10 @@
 
     const mcastVids = Array.from(new Set(bridges.filter((b) => b.mcast_vlan > 0).map((b) => b.mcast_vlan))).sort((a, b) => a - b);
     if (mcastVids.length) {
-      $("brMcastPill").textContent = "已隔离";
-      $("brMcastPill").className = "pill ok";
+      $("brMcastPill").textContent = "已配置";
+      $("brMcastPill").className = "pill";
       $("brMcastTitle").textContent = `VLAN ${fmtVidList(mcastVids)}`;
-      $("brMcastSub").textContent = "已启用组播防回流隔离规则";
+      $("brMcastSub").textContent = "在诊断与日志中核对防回流状态";
     } else {
       $("brMcastPill").textContent = "未配置";
       $("brMcastPill").className = "pill";
@@ -1038,11 +1038,12 @@
       </div>
 
       <div class="editor-step">
-        <div class="step-title">IGMP Snooping</div>
+        <div class="step-title">IGMP Snooping 配置</div>
         <div class="seg-group">
-          <button type="button" class="seg-btn ${!b.igmp_snooping ? "is-on" : ""}" data-act="igmp" data-val="false">关闭（交由主路由处理）</button>
+          <button type="button" class="seg-btn ${!b.igmp_snooping ? "is-on" : ""}" data-act="igmp" data-val="false">关闭</button>
           <button type="button" class="seg-btn ${b.igmp_snooping ? "is-on" : ""}" data-act="igmp" data-val="true">开启</button>
         </div>
+        <p class="sub-note">固件可能自动开启监听。实际状态见「诊断与日志 → IPTV 组播」。</p>
       </div>
     `;
 
@@ -2000,17 +2001,111 @@
 
   function sanitizeDiagText(text) {
     let out = String(text || "");
-    out = out.replace(/(["'](?:loid|serial_number|sn|vssn|regid|pon_tag|xgmac_sn_reg)["']\s*:\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\d+)/gi, '$1"***"');
-    out = out.replace(/\b(loid|serial_number|sn|vssn|regid|pon_tag|xgmac_sn_reg)=([^\s,;]+)/gi, "$1=***");
+    out = out.replace(/(["'](?:loid|loid_password|ploam_password|password|serial_number|sn|vssn|regid|pon_tag|xgmac_sn_reg)["']\s*:\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\d+)/gi, '$1"***"');
+    out = out.replace(/\b(loid|loid_password|ploam_password|password|serial_number|sn|vssn|regid|pon_tag|xgmac_sn_reg)=([^\s,;]+)/gi, "$1=***");
     out = out.replace(/\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b/gi, "***");
     out = out.replace(/\bSHA256:[A-Za-z0-9+/=_-]+/g, "SHA256:***");
     out = out.replace(/\b((?:sk-)?(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521))(?:@openssh\.com)?)\s+[A-Za-z0-9+/=]{16,}/g, "$1 ***");
     return out;
   }
 
+  let frameSnapshot = null;
+  let diagBusy = false;
+  let frameBusy = false;
+  let iptvAt = 0;
+
+  function diagTable(headers, rows) {
+    return `<div class="diag-table-wrap diag-compact"><table class="diag-table"><thead><tr>${headers.map(s => `<th>${esc(s)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(s => `<td>${esc(s ?? "—")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }
+
+  function renderIPTV(data) {
+    if (!data) return '<div class="diag-empty">暂未读取到组播诊断</div>';
+    const toggle = v => v == null ? "未知" : v ? "开启" : "关闭";
+    const check = (k, v, yes = "通过", no = "未通过") => ({
+      k, v: v == null ? "未确认" : v ? yes : no, tone: v == null ? "" : v ? "ok" : "warn"
+    });
+    const n = data.npu;
+    let html = n ? renderKvSection("NPU 硬件组播 · 全机", [
+      { k: "硬件组播", v: toggle(n.enabled), tone: n.enabled ? "ok" : "warn" }, { k: "活跃组", v: n.active_groups },
+      { k: "活跃 ACL", v: n.active_acls }, { k: "同步次数", v: n.syncs },
+      { k: "累计安装", v: n.installs }, { k: "累计更新", v: n.updates },
+      { k: "累计移除", v: n.removals }, { k: "累计错误", v: n.errors, tone: n.errors ? "warn" : "ok" }
+    ]) : '<div class="diag-section">未读取到 NPU 组播表，无法确认硬件安装状态。</div>';
+    const snoop = data.snooping_bridges || [];
+    if (snoop.length) {
+      html += `<div class="diag-section"><div class="diag-section-title">IGMP Snooping · 固件自动管理：${toggle(data.auto_snooping)}</div>${diagTable(
+        ["网桥", "配置值", "运行值", "本机查询器", "对照"],
+        snoop.map(b => [b.name, toggle(b.snooping_config), toggle(b.snooping), toggle(b.querier),
+          b.snooping == null || b.snooping_config == null ? "未知" : b.snooping === b.snooping_config ? "一致" : "值不同"])
+      )}<p class="sub-note">固件自动管理可能在启动或接口变化后开启监听。运行值以当前内核为准。</p></div>`;
+    }
+    if (!data.bridges?.length) html += '<div class="diag-section">未发现可检查的 IPTV 通道</div>';
+    for (const b of data.bridges || []) {
+      const checks = [
+        {k: "实际成员", v: b.members?.join(" · ") || "—"},
+        check("网桥成员", b.members_ok, "与配置一致", "与配置不符"),
+        check("PPU 槽位", b.ppu, "已匹配", "未匹配"),
+        {k: "组播路由端口", v: b.router_ports?.join(" · ") || "—"}
+      ];
+      if (b.mcast_vlan) {
+        checks.push({k: "单播 / 组播 / 出口 VLAN", v: [b.pon_vlan, b.mcast_vlan, b.lan_vlan].map(v => v || "无标签").join(" / ")},
+          check("组播口 MAC 学习", b.learning_off, "已关闭", "已开启"),
+          check("未知单播泛洪", b.flood_off, "已关闭", "已开启"),
+          b.pon_vlan
+            ? check("双向防回流", b.isolation, "已加载", "规则不完整")
+            : {k: "双向防回流", v: "无独立单播 VLAN，不适用"});
+      }
+      html += renderKvSection(b.name + " · 通道检查", checks);
+      const states = {matched:"组与 VLAN 匹配", mdb_only:"仅软件订阅", npu_only:"仅硬件表项", unknown:"未确认"};
+      const fmtVid = v => v == null ? "—" : v === 0 ? "无标签" : String(v);
+      const rows = (b.groups || []).map(g => [g.address, g.port || "—",
+        g.ttl_seconds == null ? "—" : Math.ceil(g.ttl_seconds) + " 秒", g.gid,
+        g.in_vid == null ? "—" : fmtVid(g.in_vid) + " → " + fmtVid(g.out_vid), states[g.state] || "未确认"]);
+      html += `<div class="diag-section"><div class="diag-section-title">${esc(b.name)} · 订阅与硬件表项</div>
+        ${!b.mdb_ok ? '<p class="sub-note">未能读取网桥 MDB，订阅状态未知。</p>' : ""}
+        ${rows.length ? diagTable(["组播地址", "订阅端口", "剩余时间", "硬件组 ID", "VLAN 入 → 出", "对照"], rows)
+          : b.mdb_ok ? '<p class="sub-note">当前没有组播订阅</p>' : ""}
+        <p class="sub-note">按组地址和 VLAN 对照。表项不能证明正在播放，也不能推算码率或观看人数。</p></div>`;
+    }
+    return html;
+  }
+
+  // Build a shareable snapshot from typed measurements only. Never export
+  // logs, raw status, packet data, addresses or arbitrary event text.
+  function exportDiagnostics() {
+    const { at, onu, history, iptv } = diagData;
+    if (!at || !onu || !iptv) return;
+    const groups = new Map();
+    const snoopList = Array.isArray(iptv.snooping_bridges) ? iptv.snooping_bridges : [];
+    const safeIPTV = {
+      auto_snooping: iptv.auto_snooping, npu: iptv.npu,
+      snooping_bridges: snoopList.map(({name, ...row}, i) => ({...row, name: "bridge-" + (i + 1)})),
+      bridges: (iptv.bridges || []).map(({name, groups: entries, members, router_ports, ...row}, idx) => {
+        const matchIdx = snoopList.findIndex(b => b.name === name);
+        return {
+          ...row, name: matchIdx >= 0 ? "bridge-" + (matchIdx + 1) : "bridge-extra-" + (idx + 1),
+          member_count: members?.length, router_port_count: router_ports?.length,
+          groups: (entries || []).map(({address, port, ...entry}) => {
+            if (!groups.has(address)) groups.set(address, groups.size + 1);
+            return {...entry, group: groups.get(address)};
+          })
+        };
+      })
+    };
+    const report = { at, mock: isMockMode, onu, history, iptv: safeIPTV, iptv_at: iptvAt };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type: "application/json"}));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `modemlab-diag-${at}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function getDiagRawText(sanitize) {
     let text = "";
     if (activeDiagTab === "pon") text = parsePonJson(diagData.pon_raw).pretty;
+    else if (activeDiagTab === "protocol") text = JSON.stringify({onu: diagData.onu, snapshot: frameSnapshot}, null, 2);
+    else if (activeDiagTab === "iptv") text = JSON.stringify(diagData.iptv, null, 2) || "";
     else if (activeDiagTab === "ppu") text = diagData.ppu_raw || "";
     else if (activeDiagTab === "net") text = diagData.net_raw || "";
     else text = diagData.log_raw || (isMockMode ? DEMO_SYSLOG : "");
@@ -2025,6 +2120,8 @@
     const netGrp = $("netFilterGroup");
     const modeBtn = $("btnDiagMode");
     const isRaw = diagViewMode === "raw";
+    const at = activeDiagTab === "iptv" ? iptvAt : diagData.at;
+    $("diagStamp").textContent = at ? "采集于 " + new Date(at * 1000).toLocaleTimeString("zh-CN", {hour12:false}) + (activeDiagTab === "iptv" ? " · 每 10 秒刷新" : "") : "等待读取设备状态";
 
     if (modeBtn) modeBtn.textContent = isRaw ? "可读视图" : "原始输出";
     if (bar) {
@@ -2047,27 +2144,83 @@
     if (pre) pre.hidden = true;
     if (rich) {
       rich.hidden = false;
-      if (activeDiagTab === "pon") rich.innerHTML = renderDiagPon(diagData.pon_raw);
+      if (activeDiagTab === "pon") rich.innerHTML = window.onuView.quality(diagData.onu, diagData.history) + renderDiagPon(diagData.pon_raw);
+      else if (activeDiagTab === "protocol") {
+        rich.innerHTML = window.onuView.protocol(diagData.onu, frameSnapshot);
+        if ($("diagCapture")) $("diagCapture").disabled = frameBusy || diagBusy;
+      }
+      else if (activeDiagTab === "iptv") rich.innerHTML = renderIPTV(diagData.iptv);
       else if (activeDiagTab === "ppu") rich.innerHTML = renderDiagPPU(diagData.ppu_raw);
-      else if (activeDiagTab === "net") rich.innerHTML = renderDiagNet(diagData.net_raw);
+      else if (activeDiagTab === "net") rich.innerHTML = window.onuView.ports(diagData.onu) + renderDiagNet(diagData.net_raw);
       else rich.innerHTML = renderDiagLog(diagData.log_raw || (isMockMode ? DEMO_SYSLOG : ""));
     }
   }
 
   async function loadDiag(notify) {
+    if (diagBusy || frameBusy) return;
+    diagBusy = true;
+    $("btnRefreshDiag").disabled = true;
+    $("btnExportDiag").disabled = true;
+    if ($("diagCapture")) $("diagCapture").disabled = true;
     try {
       diagData = await api("/api/v1/system/diag");
-      renderDiagViewer();
+      iptvAt = diagData.at;
+      frameSnapshot = null;
+      $("btnExportDiag").disabled = !diagData.at;
       if (notify) showToast("诊断与日志已更新");
     } catch (e) {
-      if ($("diagRich")) $("diagRich").innerHTML = `<div class="diag-empty">读取失败: ${esc(e.message)}</div>`;
-      if ($("diagViewer")) $("diagViewer").textContent = `读取失败: ${e.message}`;
+      showToast("读取失败，未刷新数据：" + e.message);
+    } finally {
+      diagBusy = false;
+      $("btnRefreshDiag").disabled = false;
+      $("btnExportDiag").disabled = !(diagData.at && diagData.onu && diagData.iptv);
+      renderDiagViewer();
     }
   }
+
+  $("btnExportDiag").addEventListener("click", exportDiagnostics);
+  $("diagRich").addEventListener("click", async e => {
+    if (!e.target.closest("#diagCapture") || frameBusy || diagBusy) return;
+    frameBusy = true;
+    $("diagCapture").disabled = true;
+    $("btnRefreshDiag").disabled = true;
+    try {
+      frameSnapshot = await api("/api/v1/system/diag/frames");
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      frameBusy = false;
+      $("btnRefreshDiag").disabled = false;
+      if (activeDiagTab === "protocol") renderDiagViewer();
+    }
+  });
+
+  setInterval(async () => {
+    if (document.hidden || authLocked || document.documentElement.dataset.tab !== "diag" ||
+        activeDiagTab !== "iptv" || diagViewMode === "raw" || frameBusy || diagBusy || !diagData.at) return;
+    diagBusy = true;
+    $("btnRefreshDiag").disabled = true;
+    if ($("diagCapture")) $("diagCapture").disabled = true;
+    try {
+      const { at, ...report } = await api("/api/v1/system/diag/iptv");
+      diagData.iptv = report;
+      iptvAt = Number.isFinite(at) ? at : Math.floor(Date.now()/1000);
+    } catch (_) {
+      if (activeDiagTab === "iptv") $("diagStamp").textContent = "刷新失败，显示上次采集结果";
+      return;
+    } finally {
+      diagBusy = false;
+      const busy = diagBusy || frameBusy;
+      $("btnRefreshDiag").disabled = busy;
+      if ($("diagCapture")) $("diagCapture").disabled = busy;
+    }
+    if (activeDiagTab === "iptv" && diagViewMode !== "raw") renderDiagViewer();
+  }, 10000);
 
   document.querySelectorAll("#diagTabs .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       activeDiagTab = btn.dataset.diag;
+      $("diagRich").scrollTop = 0;
       document.querySelectorAll("#diagTabs .seg-btn").forEach((b) => {
         b.classList.toggle("is-on", b === btn);
       });
