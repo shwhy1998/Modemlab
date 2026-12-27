@@ -14,20 +14,20 @@ type OverviewResponse struct {
 }
 
 type SystemBrief struct {
-	Hostname      string  `json:"hostname"`
-	Model         string  `json:"model"`
-	Firmware      string  `json:"firmware"`
-	Kernel        string  `json:"kernel"`
-	UptimeSec     int64   `json:"uptime_sec"`
-	Load1         float64 `json:"load_1"`
-	Load5         float64 `json:"load_5"`
-	Load15        float64 `json:"load_15"`
-	MemTotalKB    int64   `json:"mem_total_kb"`
-	MemAvailKB    int64   `json:"mem_avail_kb"`
-	SoCTempC      float64 `json:"soc_temp_c"`
-	AppVersion    string  `json:"app_version"`
-	LocalTime     string  `json:"local_time,omitempty"`
-	Timezone      string  `json:"timezone,omitempty"`
+	Hostname   string  `json:"hostname"`
+	Model      string  `json:"model"`
+	Firmware   string  `json:"firmware"`
+	Kernel     string  `json:"kernel"`
+	UptimeSec  int64   `json:"uptime_sec"`
+	Load1      float64 `json:"load_1"`
+	Load5      float64 `json:"load_5"`
+	Load15     float64 `json:"load_15"`
+	MemTotalKB int64   `json:"mem_total_kb"`
+	MemAvailKB int64   `json:"mem_avail_kb"`
+	SoCTempC   float64 `json:"soc_temp_c"`
+	AppVersion string  `json:"app_version"`
+	LocalTime  string  `json:"local_time,omitempty"`
+	Timezone   string  `json:"timezone,omitempty"`
 }
 
 type PONStatus struct {
@@ -87,9 +87,9 @@ type PortStatus struct {
 }
 
 type PONConfig struct {
-	Mode             string `json:"mode"`          // 10gepon_asym, xgpon, epon, gpon
-	OperatorID       string `json:"operator_id"`   // CTC, CU, CMCC, GENERIC
-	OAMOperator      string `json:"oam_operator"`  // ctc, standard
+	Mode             string `json:"mode"`         // 10gepon_asym, xgpon, epon, gpon
+	OperatorID       string `json:"operator_id"`  // CTC, CU, CMCC, GENERIC
+	OAMOperator      string `json:"oam_operator"` // ctc, standard
 	LOID             string `json:"loid"`
 	LOIDPassword     string `json:"loid_password"`
 	SerialNumber     string `json:"serial_number"`
@@ -270,19 +270,24 @@ type PortPHYConfig struct {
 }
 
 type PortPHYInfo struct {
-	Name      string `json:"name"`
-	MaxMbps   int    `json:"max_mbps"`
-	LinkUp    bool   `json:"link_up"`
-	SpeedMbps int    `json:"speed_mbps"`
-	Duplex    string `json:"duplex"`
-	AutoNeg   bool   `json:"autoneg"`
-	EEE       bool   `json:"eee"`
-	Pause     bool   `json:"pause"`
-	RxErrors  uint64 `json:"rx_errors"`
-	TxErrors  uint64 `json:"tx_errors"`
-	RxDropped uint64 `json:"rx_dropped"`
-	TxDropped uint64 `json:"tx_dropped"`
-	Driver    string `json:"driver,omitempty"`
+	AutoKnown  bool   `json:"autoneg_known"`
+	EEEKnown   bool   `json:"eee_known"`
+	PauseKnown bool   `json:"pause_known"`
+	PauseRX    bool   `json:"pause_rx"`
+	PauseTX    bool   `json:"pause_tx"`
+	Name       string `json:"name"`
+	MaxMbps    int    `json:"max_mbps"`
+	LinkUp     bool   `json:"link_up"`
+	SpeedMbps  int    `json:"speed_mbps"`
+	Duplex     string `json:"duplex"`
+	AutoNeg    bool   `json:"autoneg"`
+	EEE        bool   `json:"eee"`
+	Pause      bool   `json:"pause"`
+	RxErrors   uint64 `json:"rx_errors"`
+	TxErrors   uint64 `json:"tx_errors"`
+	RxDropped  uint64 `json:"rx_dropped"`
+	TxDropped  uint64 `json:"tx_dropped"`
+	Driver     string `json:"driver,omitempty"`
 }
 
 type PPUSelftestItem struct {

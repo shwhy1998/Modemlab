@@ -7,8 +7,19 @@ type Reading = "tx" | "rx" | "temp"
 
 export const pair = (a: unknown, b: unknown) =>
   [a, b].map((v) => v ?? "—").join(" / ")
+function flag(v: unknown): boolean | undefined {
+  if (v === true || v === 1) return true
+  if (v === false || v === 0) return false
+  if (typeof v === "string") {
+    const s = v.trim().toLowerCase()
+    if (s === "1" || s === "true") return true
+    if (s === "0" || s === "false") return false
+  }
+  return undefined
+}
 export function state(v: unknown, on = "开启", off = "关闭") {
-  return v === true || v === 1 ? on : v === false || v === 0 ? off : "—"
+  const b = flag(v)
+  return b === true ? on : b === false ? off : "—"
 }
 export function stamp(ms: number, seconds = false) {
   const date = new Date(ms)
@@ -232,8 +243,8 @@ function Module({ raw }: { raw: string }) {
   const { base, driver: d, optical: o, hw } = info
   const unit = (v: unknown, digits: number, suffix: string) =>
     typeof v === "number" ? v.toFixed(digits) + " " + suffix : "—"
-  const los = d.rx_los ?? base.rx_los
-  const ddmOk = o.ddm_valid ?? base.ddm_valid
+  const los = flag(d.rx_los ?? base.rx_los)
+  const ddmOk = flag(o.ddm_valid ?? base.ddm_valid)
   return (
     <section className="dg-block">
       <div className="dg-block-head">

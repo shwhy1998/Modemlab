@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 
+	"modemlab/internal/config"
 	"modemlab/internal/model"
 )
 
@@ -18,43 +18,12 @@ func (s *Server) handlePortPHY(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		var req struct {
 			Config model.PortPHYConfig `json:"config"`
-			DryRun bool                `json:"dry_run"`
+			DryRun *bool               `json:"dry_run"`
 		}
 		if !decodeJSON(w, r, &req) {
 			return
 		}
-		steps, err := s.store.PlanPortPHY(req.Config)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if req.DryRun {
-			writeJSON(w, http.StatusOK, model.ApplyResponse{
-				Applied:      false,
-				DryRun:       true,
-				Summary:      fmt.Sprintf("预览 %s 物理层配置变更（不会立即写入）", req.Config.Name),
-				PlannedSteps: steps,
-			})
-			return
-		}
-		if s.readOnly {
-			writeErr(w, http.StatusForbidden, "当前为只读模式，禁止修改网口 PHY 配置")
-			return
-		}
-		if st := s.rb.Status(); st != nil && st.Pending {
-			writeErr(w, http.StatusConflict, "当前存在待确认回滚事务，请先确认或回滚后再修改")
-			return
-		}
-		if err := s.store.ApplyPortPHY(req.Config); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, model.ApplyResponse{
-			Applied:      true,
-			DryRun:       false,
-			Summary:      fmt.Sprintf("%s 物理层配置已应用", req.Config.Name),
-			PlannedSteps: steps,
-		})
+		s.runtimeChange(w, req.DryRun, strings.ToUpper(req.Config.Name)+" 物理层", func() (config.RuntimeChange, error) { return s.store.PreparePHY(req.Config) })
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET / POST")
 	}
@@ -75,7 +44,10 @@ func clientIPMatchesACL(remoteAddr string, cidrs []string) (string, bool) {
 		host = h
 	}
 	ip := net.ParseIP(strings.TrimSpace(host))
-	if ip == nil || ip.IsLoopback() {
+	if ip == nil {
+		return host, false
+	}
+	if ip.IsLoopback() {
 		return host, true
 	}
 	for _, raw := range cidrs {
@@ -96,18 +68,18 @@ func clientIPMatchesACL(remoteAddr string, cidrs []string) (string, bool) {
 func (s *Server) handleAccessACL(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, http.StatusOK, s.store.GetAccessACL())
+		cfg, err := s.store.GetAccessACL()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, cfg)
 	case http.MethodPost:
 		var req struct {
 			Config model.AccessACLConfig `json:"config"`
-			DryRun bool                  `json:"dry_run"`
+			DryRun *bool                 `json:"dry_run"`
 		}
 		if !decodeJSON(w, r, &req) {
-			return
-		}
-		steps, err := s.store.PlanAccessACL(req.Config)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if req.Config.Enabled && req.Config.ProtectWeb {
@@ -116,39 +88,7 @@ func (s *Server) handleAccessACL(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if req.DryRun {
-			writeJSON(w, http.StatusOK, model.ApplyResponse{
-				Applied:      false,
-				DryRun:       true,
-				Summary:      "预览管理访问白名单变更（不会立即写入）",
-				PlannedSteps: steps,
-			})
-			return
-		}
-		if s.readOnly {
-			writeErr(w, http.StatusForbidden, "当前为只读模式，禁止修改管理访问白名单")
-			return
-		}
-		if st := s.rb.Status(); st != nil && st.Pending {
-			writeErr(w, http.StatusConflict, "当前存在待确认回滚事务，请先确认或回滚后再修改")
-			return
-		}
-		var webPort string
-		if _, rawPort, err := net.SplitHostPort(r.Host); err == nil {
-			if p, err := strconv.Atoi(rawPort); err == nil && p >= 1 && p <= 65535 {
-				webPort = strconv.Itoa(p)
-			}
-		}
-		if err := s.store.ApplyAccessACLWithPort(req.Config, webPort); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, model.ApplyResponse{
-			Applied:      true,
-			DryRun:       false,
-			Summary:      "管理访问白名单已应用",
-			PlannedSteps: steps,
-		})
+		s.runtimeChange(w, req.DryRun, "管理访问白名单", func() (config.RuntimeChange, error) { return s.store.PrepareACL(req.Config) })
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET / POST")
 	}
@@ -163,7 +103,7 @@ func (s *Server) handleHardware(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		var req struct {
 			Config model.HardwareConfig `json:"config"`
-			DryRun bool                 `json:"dry_run"`
+			DryRun *bool                `json:"dry_run"`
 		}
 		if !decodeJSON(w, r, &req) {
 			return
@@ -173,7 +113,7 @@ func (s *Server) handleHardware(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if req.DryRun {
+		if req.DryRun == nil || *req.DryRun {
 			writeJSON(w, http.StatusOK, model.ApplyResponse{
 				Applied:      false,
 				DryRun:       true,
@@ -186,10 +126,12 @@ func (s *Server) handleHardware(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusForbidden, "当前为只读模式，禁止修改硬件与电源配置")
 			return
 		}
-		if st := s.rb.Status(); st != nil && st.Pending {
-			writeErr(w, http.StatusConflict, "当前存在待确认回滚事务，请先确认或回滚后再修改")
+		release, err := s.rb.ReserveMaintenance()
+		if err != nil {
+			writeErr(w, http.StatusConflict, err.Error())
 			return
 		}
+		defer release()
 		if err := s.store.ApplyHardware(req.Config); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -203,4 +145,60 @@ func (s *Server) handleHardware(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET / POST")
 	}
+}
+
+func (s *Server) runtimeChange(w http.ResponseWriter, dry *bool, scope string, prepare func() (config.RuntimeChange, error)) {
+	if dry == nil || *dry {
+		ch, err := prepare()
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, model.ApplyResponse{DryRun: true, Summary: "预览" + scope + "变更，应用后请在 60 秒内确认连通", PlannedSteps: ch.Steps})
+		return
+	}
+	if s.readOnly {
+		writeErr(w, http.StatusForbidden, "当前为只读模式")
+		return
+	}
+	var ch config.RuntimeChange
+	st, err := s.rb.BeginRuntime(scope, func() error {
+		if ch.Undo != nil {
+			return ch.Undo()
+		}
+		return nil
+	}, func() error {
+		if ch.Commit != nil {
+			return ch.Commit()
+		}
+		return nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	// A failed preparation has made no writes. Only install the callbacks
+	// after a complete reversible plan has been captured.
+	plan, err := prepare()
+	if err != nil || plan.Apply == nil || plan.Undo == nil {
+		if abortErr := s.rb.AbortApply(st.Token); abortErr != nil {
+			writeErr(w, http.StatusInternalServerError, abortErr.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+		} else {
+			writeErr(w, http.StatusInternalServerError, "缺少应用或回滚步骤，已停止操作")
+		}
+		return
+	}
+	ch = plan
+	if err = ch.Apply(); err != nil {
+		s.applyFailed(w, st.Token, scope+"应用失败", err)
+		return
+	}
+	if !s.finishApply(w, st) {
+		return
+	}
+	writeJSON(w, http.StatusOK, model.ApplyResponse{Applied: true, Summary: scope + "已应用，请在 60 秒内确认连通", PlannedSteps: ch.Steps, Rollback: st})
 }

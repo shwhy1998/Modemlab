@@ -242,6 +242,11 @@ export interface PortPHYConfig {
   pause: boolean
 }
 export interface PortPHYInfo {
+  autoneg_known: boolean
+  eee_known: boolean
+  pause_known: boolean
+  pause_rx: boolean
+  pause_tx: boolean
   name: string
   max_mbps: number
   link_up: boolean

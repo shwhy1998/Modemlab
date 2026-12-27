@@ -446,6 +446,27 @@ button.ml-identity:hover {
   margin-left: auto;
   white-space: nowrap;
 }
+.ml-drawer.ml-search-drawer[data-slot="dialog-content"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ml-search-drawer > :not(.ml-search-results) {
+  flex-shrink: 0;
+}
+.ml-search-results {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ml-search-results [aria-selected="true"] {
+  background: var(--soft);
+  color: var(--ink);
+  box-shadow: inset 3px 0 var(--blue);
+}
+.ml-search-results [aria-selected="true"] svg {
+  color: var(--blue);
+}
 @media (max-height: 810px) {
   .ml-identity {
     padding: 12px 0;
@@ -476,6 +497,7 @@ button.ml-identity:hover {
   }
   .ml-find span,
   .ml-find kbd,
+  .ml-search-hint,
   .ml-cap,
   .ml-status time {
     display: none;

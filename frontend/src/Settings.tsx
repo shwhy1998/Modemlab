@@ -416,11 +416,11 @@ function ACLPane({ initial }: { initial: AccessACLConfig }) {
         <div>
           <h2>管理访问控制 (nftables)</h2>
           <small>
-            按来源 IPv4 / CIDR 白名单限制访问光猫管理控制台与 SSH，默认放行管理网段。
+            按来源 IPv4 / CIDR 限制控制台与 SSH 访问。确认后保存，控制台启动时会重新加载已保存的规则。
           </small>
         </div>
         <span className={initial.enabled ? "ml-pill-ok" : "ml-pill-muted"}>
-          {initial.enabled ? "白名单生效中" : "未启用"}
+          {initial.enabled ? "已配置启用" : "未启用"}
         </span>
       </header>
 

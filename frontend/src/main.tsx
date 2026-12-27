@@ -9,10 +9,10 @@ import {
   Settings2,
 } from "lucide-react"
 import { Shell, hasDraft, type Theme } from "./Shell"
-import { Context, api, errorText, type Decision, type Auth } from "./shared"
+import { Context, api, errorText, type Auth } from "./shared"
 import type { OverviewResponse, ApplyResponse } from "./types"
 import type { Point } from "./Traffic"
-import { Session, Review, Recovery } from "./Session"
+import { Session, Review, Recovery, previewRows, type ReviewDecision } from "./Session"
 import { Home } from "./Home"
 import { Pon } from "./Pon"
 import { Bridge } from "./Bridge"
@@ -80,7 +80,7 @@ function Dashboard({
   const [busy, wait] = useState(false),
     locked = useRef(false)
   const [notice, notify] = useState("")
-  const [decision, confirm] = useState<Decision>()
+  const [decision, confirm] = useState<ReviewDecision>()
   const [epoch, reload] = useState(0)
   const [ip, redirect] = useState("")
   const [refresh, request] = useState(0)
@@ -94,13 +94,15 @@ function Dashboard({
     redirect("")
     confirm(undefined)
   }
-  const lastHash = useRef(location.hash || "#" + page)
   useEffect(() => {
-    const hash = () => {
+    const hash = (event: HashChangeEvent) => {
       const next = activePage()
       const targetHash = location.hash || "#" + next[0]
-      if (next[0] !== page && hasDraft()) {
-        history.replaceState(null, "", lastHash.current)
+      // Subtabs use replaceState, so only the browser knows the exact prior URL.
+      const previous = new URL(event.oldURL).hash || "#" + page
+      const replacesForm = next[0] !== page || page === "security" || page === "system"
+      if (replacesForm && previous !== targetHash && hasDraft()) {
+        history.replaceState(null, "", previous)
         window.dispatchEvent(new Event("ml-navigation-cancelled"))
         confirm({
           title: "放弃未应用的变更？",
@@ -109,15 +111,15 @@ function Dashboard({
           danger: true,
           local: true,
           run: async () => {
-            lastHash.current = targetHash
             history.replaceState(null, "", targetHash)
+            window.dispatchEvent(new Event("ml-route-accepted"))
             navigate(next)
             window.scrollTo(0, 0)
           },
         })
         return
       }
-      lastHash.current = targetHash
+      window.dispatchEvent(new Event("ml-route-accepted"))
       if (next[0] !== page) {
         navigate(next)
         window.scrollTo(0, 0)
@@ -220,9 +222,12 @@ function Dashboard({
         ...payload,
         dry_run: true,
       })
+      const risk = path === "ports/phy" || path === "system/acl"
       confirm({
         title: title + " · 变更预览",
-        detail: preview.summary,
+        detail: risk ? preview.summary + "。操作可能中断连接，请先确认有备用管理入口。" : preview.summary,
+        danger: risk,
+        rows: previewRows(path, payload, preview.planned_steps),
         steps: preview.planned_steps,
         run: async () => {
           const result = await api<ApplyResponse>(path, {
@@ -272,6 +277,7 @@ function Dashboard({
         o,
         auth,
         checkAuth,
+        offline: !!offline,
         busy,
         pending,
         execute,
@@ -307,6 +313,7 @@ function Dashboard({
         {o.rollback?.pending && (
           <Recovery
             status={o.rollback}
+            offline={!!offline}
             ip={ip}
             finish={finish}
             busy={busy || readonly || !!offline}

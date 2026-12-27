@@ -325,7 +325,8 @@ function BackupBlock() {
         </Button>
       </div>
       <small>
-        导出内容包含光口认证凭据、二层通道、NTP 与 SSH 配置，请妥善保管。
+        备份包含光口认证凭据、桥接与管理地址、NTP 和 SSH 配置，请妥善保管。
+        管理白名单、PHY 参数和硬件设置不在备份范围内。
       </small>
       <div className="grid gap-3">
         <Picker
@@ -405,8 +406,10 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
           <small>{initial.leds?.length || 0} 个物理指示灯</small>
         </div>
         <Toggle
-          label="面板熄灯模式（保留 LOS 告警灯）"
-          hint="适合卧室或弱电箱外置摆放；光纤断开时红色 LOS 告警灯仍保持响应"
+          label="面板熄灯模式"
+          hint={initial.leds?.some((led) => /los/i.test(led.name))
+            ? "熄灯时跳过名称含 LOS 的指示灯。"
+            : "未检测到独立的 LOS 灯节点。熄灯会影响 PON 和电源指示灯，关闭此模式后可能无法自动恢复。"}
           value={night}
           set={setNight}
         />
@@ -655,7 +658,7 @@ export function Maintenance() {
             <header className="ml-pane-title">
               <div>
                 <h2>时间与备份</h2>
-                <small>配置局域网 NTP 校时服务器，或导出/事务恢复全量 JSON 配置。</small>
+                <small>配置局域网 NTP 校时服务器，或导出、恢复 JSON 配置。</small>
               </div>
             </header>
             <Resource<NTPConfig> path="system/ntp">

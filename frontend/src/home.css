@@ -758,6 +758,91 @@
 .home-inspector button:hover {
   color: var(--blue);
 }
+.home-inspector nav {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.home-inspector nav a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  text-decoration: none;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+.home-inspector nav a:hover {
+  background: var(--soft);
+  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
+  color: var(--blue);
+}
+.home-inspector nav a svg {
+  color: var(--muted);
+  flex: none;
+}
+.home-inspector nav a:hover svg {
+  color: var(--blue);
+}
+.home[data-stale="true"] {
+  opacity: 0.82;
+  transition: opacity 0.2s;
+}
+.home-optical {
+  display: none;
+}
+@media (max-width: 1040px) {
+  .home-optical {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    width: 100%;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background 0.12s,
+      border-color 0.12s;
+  }
+  .home-optical:hover {
+    background: var(--soft);
+    border-color: color-mix(in srgb, var(--blue) 45%, transparent);
+  }
+  .home-optical strong {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .home-optical span {
+    color: var(--muted);
+  }
+  .home-optical b {
+    font-weight: 500;
+    color: var(--ink);
+    font-family: ui-monospace, Consolas, monospace;
+    margin-left: 4px;
+  }
+  .home-optical svg {
+    margin-left: auto;
+    color: var(--muted);
+    flex: none;
+  }
+}
 @keyframes home-slide {
   from {
     transform: translateX(100%);

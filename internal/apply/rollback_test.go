@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -471,5 +472,141 @@ func TestConfirmationWindowStartsAfterReload(t *testing.T) {
 	}
 	if m.Status() != nil {
 		t.Fatal("timeout did not roll back")
+	}
+}
+
+func TestRuntimeCommitExcludesConcurrentChanges(t *testing.T) {
+	m := NewManager(false, false)
+	entered, release := make(chan struct{}), make(chan struct{})
+	st, err := m.BeginRuntime("ACL", func() error {
+		t.Error("unexpected undo")
+		return nil
+	}, func() error {
+		// Reenter Status to verify callbacks run without the manager lock.
+		_ = m.Status()
+		close(entered)
+		<-release
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Confirm(st.Token) == nil || m.Rollback(st.Token) == nil {
+		t.Fatal("accepted early confirmation or rollback")
+	}
+	if _, err := m.FinishApply(st.Token); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.Confirm(st.Token) }()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("commit callback blocked")
+	}
+	if status := m.Status(); status == nil || status.Phase != "applying" || status.RemainingSec != 0 {
+		t.Errorf("unexpected status during commit: %+v", status)
+	}
+	if m.Confirm(st.Token) == nil || m.AbortApply(st.Token) == nil || m.Rollback(st.Token) == nil {
+		t.Error("overlapping commit or rollback")
+	}
+	if _, err := m.BeginApplying("bridge", nil); err == nil {
+		t.Error("accepted bridge change during commit")
+	}
+	if _, err := m.BeginRuntime("PHY", func() error { return nil }, nil); err == nil {
+		t.Error("accepted runtime change during commit")
+	}
+	if _, err := m.ReserveMaintenance(); err == nil {
+		t.Error("accepted maintenance during commit")
+	}
+	close(release)
+	if err := <-done; err != nil || m.Status() != nil {
+		t.Fatalf("commit failed: %v", err)
+	}
+	if err := m.Rollback(st.Token); err == nil {
+		t.Fatal("stale rollback reported success")
+	}
+}
+
+func TestRuntimeCommitFailureAndUndoRetry(t *testing.T) {
+	for _, failUndo := range []bool{false, true} {
+		m := NewManager(false, false)
+		attempts := 0
+		st, err := m.BeginRuntime("ACL", func() error {
+			attempts++
+			if status := m.Status(); status == nil || status.Phase != "restoring" {
+				t.Fatalf("not restoring: %+v", status)
+			}
+			if failUndo && attempts == 1 {
+				return os.ErrPermission
+			}
+			return nil
+		}, func() error { return os.ErrInvalid })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.FinishApply(st.Token); err != nil {
+			t.Fatal(err)
+		}
+		err = m.Confirm(st.Token)
+		if !errors.Is(err, os.ErrInvalid) || errors.Is(err, os.ErrPermission) != failUndo || attempts != 1 {
+			t.Fatalf("missing commit/undo result: %v, attempts %d", err, attempts)
+		}
+		if failUndo {
+			if status := m.Status(); status == nil || status.Phase != "failed" || m.Confirm(st.Token) == nil {
+				t.Fatal("failed rollback released its reservation")
+			}
+			if _, err := m.ReserveMaintenance(); err == nil {
+				t.Fatal("maintenance during failed rollback")
+			}
+			if err := m.Rollback(st.Token); err != nil || attempts != 2 {
+				t.Fatalf("retry failed: %v", err)
+			}
+		}
+		if m.Status() != nil {
+			t.Fatal("reservation not released after recovery")
+		}
+	}
+}
+
+func TestSSHRecoveryRequiresRestoredACL(t *testing.T) {
+	base := t.TempDir()
+	path := filepath.Join(base, "dropbear")
+	m := NewManager(false, false)
+	m.SetPaths(filepath.Join(base, "snap"), base, filepath.Join(base, "iptv"), base)
+	m.SetAuthKeysPath(filepath.Join(base, "keys"))
+	restarts, syncs := 0, 0
+	m.SetRunner(func(name string, args ...string) (string, error) {
+		if name == "/etc/init.d/dropbear" {
+			restarts++
+		}
+		return "", nil
+	})
+	m.SetACLSync(func() error {
+		syncs++
+		if got, err := os.ReadFile(path); err != nil || string(got) != "old" {
+			t.Fatal("ACL sync ran before dropbear was restored")
+		}
+		if syncs == 1 {
+			return os.ErrPermission
+		}
+		return nil
+	})
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := m.Begin("ssh", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Rollback(st.Token); !errors.Is(err, os.ErrPermission) || restarts != 0 || m.Status() == nil {
+		t.Fatalf("restarted with unsynchronized ACL: %v", err)
+	}
+	if err := m.Rollback(st.Token); err != nil || restarts != 1 || syncs != 2 || m.Status() != nil {
+		t.Fatalf("SSH recovery retry: %v, restarts=%d syncs=%d", err, restarts, syncs)
 	}
 }

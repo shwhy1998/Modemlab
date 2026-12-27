@@ -100,16 +100,34 @@ var ctcVersion = regexp.MustCompile(`^0[xX][0-9a-fA-F]{2}$`)
 func onuFields(src map[string]any, counters, flags string) map[string]any {
 	out := map[string]any{}
 	for _, k := range strings.Fields(counters) {
-		if n, ok := src[k].(float64); ok && n >= 0 && n < 1<<53 && float64(uint64(n)) == n {
-			out[k] = uint64(n)
+		switch v := src[k].(type) {
+		case float64:
+			if v >= 0 && v < 1<<53 && float64(uint64(v)) == v {
+				out[k] = uint64(v)
+			}
+		case string:
+			if n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64); err == nil {
+				out[k] = n
+			}
 		}
 	}
 	for _, k := range strings.Fields(flags) {
-		switch src[k] {
-		case true, float64(1):
-			out[k] = true
-		case false, float64(0):
-			out[k] = false
+		switch v := src[k].(type) {
+		case bool:
+			out[k] = v
+		case float64:
+			if v == 1 {
+				out[k] = true
+			} else if v == 0 {
+				out[k] = false
+			}
+		case string:
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "1", "true":
+				out[k] = true
+			case "0", "false":
+				out[k] = false
+			}
 		}
 	}
 	return out

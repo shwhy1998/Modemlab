@@ -1,13 +1,13 @@
 import { useContext, useEffect, useState } from "react"
 import { Dialog } from "radix-ui"
-import { X } from "lucide-react"
+import { ChevronRight, X } from "lucide-react"
 import { Switch } from "@/components/ui/switch"
 import { modes, useDevice } from "./shared"
 import { BridgeContext } from "./Shell"
 import { Topology, speed, label, vlan } from "./Topology"
 import { Traffic, type Point } from "./Traffic"
 import { lanPorts } from "./bridgeRules"
-import type { BridgeRule, PortStatus } from "./types"
+import type { BridgeRule, PONStatus, PortStatus } from "./types"
 import "./home.css"
 
 const duplex = (p?: PortStatus) =>
@@ -16,6 +16,38 @@ const state = (p?: PortStatus) =>
   p?.up == null ? "—" : p.up ? "已连接" : "未连接"
 const related = (routes: BridgeRule[], name: string) =>
   routes.filter((r) => r.lan_ports?.includes(name))
+
+function opticalReadings(pon: PONStatus) {
+  const { rx_power_dbm: rx, temp_c: temp } = pon
+  // The collector returns zero for missing measurements, and UNKNOWN
+  // for both states when it cannot read the ONU.
+  const known = [pon.link_state, pon.auth_state].some(
+    (v) => typeof v === "string" && v.trim() && !/^unknown$/i.test(v.trim()),
+  )
+  return {
+    registration: !known || typeof pon.online !== "boolean"
+      ? "—"
+      : pon.online ? "已注册" : "未注册",
+    power: Number.isFinite(rx) && rx > -35 && rx < 0 ? rx.toFixed(2) + " dBm" : "—",
+    temperature: Number.isFinite(temp) && temp !== 0 && Math.abs(temp) < 128
+      ? temp.toFixed(1) + " °C"
+      : "—",
+  }
+}
+
+function OpticalSummary({ open }: { open: () => void }) {
+  const { o: { pon }, offline } = useDevice()
+  const { registration, power, temperature } = opticalReadings(pon)
+  return (
+    <button type="button" className="home-optical" onClick={open} aria-haspopup="dialog">
+      <strong>{offline ? "上次读数" : "PON " + registration}</strong>
+      <span>接收 <b>{power}</b></span>
+      <span>模块温度 <b>{temperature}</b></span>
+      <ChevronRight size={15} aria-hidden="true" />
+      <span className="sr-only">查看光口详情</span>
+    </button>
+  )
+}
 
 function Rate({ port, down }: { port?: PortStatus; down: boolean }) {
   const rate = port?.[down ? "tx_mbps" : "rx_mbps"]
@@ -159,31 +191,37 @@ function Inspector({ id, close }: { id: string; close: () => void }) {
   const [trigger] = useState(() => document.activeElement)
   const {
     o: { pon, ppu, ports },
+    offline,
   } = useDevice()
   const bridges = cfg?.bridges || []
   const rule = bridges.find((b) => b.name === id)
   const p = ports?.find((p) => p.name === id)
   let title = id.toUpperCase()
   const rows: [string, string | number][] = []
+  let links: [string, string][]
   if (id === "pon") {
     title = "PON 光口"
+    links = [["光口认证", "#pon/auth"], ["光链路趋势", "#diag/light"]]
+    const readings = opticalReadings(pon)
     rows.push(
       ["接入制式", modes[pon.mode] || pon.mode],
       [
         "认证状态",
-        pon.auth_state === "authenticated" ? "已认证" : pon.auth_state,
+        pon.auth_state === "authenticated" ? "已认证" : /^unknown$/i.test(pon.auth_state) ? "—" : pon.auth_state,
       ],
-      ["注册状态", pon.online == null ? "—" : pon.online ? "已注册" : "未注册"],
+      ["注册状态", readings.registration],
       ["运营商协议", pon.operator],
-      [
-        "接收功率",
-        pon.rx_power_dbm == null ? "—" : pon.rx_power_dbm.toFixed(2) + " dBm",
-      ],
+      ["接收功率", readings.power],
+      ["光模块温度", readings.temperature],
       ["下行业务", bridges.map(label).join("、")],
       ["CRC / EOP", pon.crc32_err + " / " + pon.eop_err],
     )
   } else if (rule) {
     title = label(rule)
+    links = [
+      ["业务通道", "#bridge/channels"],
+      title === "IPTV" ? ["IPTV 组播", "#diag/iptv"] : ["PPU 硬件转发", "#diag/forward"],
+    ]
     rows.push(["网桥", rule.name], ["光口入站", vlan(rule, "pon")])
     if (rule.mcast_vlan) rows.push(["组播 VLAN", rule.mcast_vlan])
     rows.push(
@@ -214,6 +252,7 @@ function Inspector({ id, close }: { id: string; close: () => void }) {
         ["FDB 硬件 / 软件", slot.fdb_hw + " / " + slot.fdb_sw],
       )
   } else {
+    links = [["物理网口与 PHY", "#bridge/ports"], ["网口与链路", "#diag/ports"]]
     rows.push(
       ["链路状态", state(p)],
       ["最高速率", id === "lan1" ? "2.5 GbE" : "1 GbE"],
@@ -262,6 +301,7 @@ function Inspector({ id, close }: { id: string; close: () => void }) {
               <X size={18} />
             </Dialog.Close>
           </div>
+          {offline && <p className="warning">连接中断，以下为上次读数。</p>}
           <dl>
             {rows.map(([k, v], i) => (
               <div key={k + i}>
@@ -270,6 +310,13 @@ function Inspector({ id, close }: { id: string; close: () => void }) {
               </div>
             ))}
           </dl>
+          <nav aria-label="相关配置与诊断">
+            {links.map(([name, href]) => (
+              <a key={href} href={href}>
+                {name}<ChevronRight size={15} aria-hidden="true" />
+              </a>
+            ))}
+          </nav>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -278,6 +325,7 @@ function Inspector({ id, close }: { id: string; close: () => void }) {
 
 export function Home({ samples }: { samples: Point[] }) {
   const cfg = useContext(BridgeContext)
+  const { offline } = useDevice()
   const [selected, inspect] = useState("")
   useEffect(() => {
     const open = (event: Event) => {
@@ -288,7 +336,8 @@ export function Home({ samples }: { samples: Point[] }) {
     return () => window.removeEventListener("ml-inspect", open)
   }, [])
   return (
-    <div className="home">
+    <div className="home" data-stale={offline || undefined}>
+      <OpticalSummary open={() => inspect("pon")} />
       <Topology cfg={cfg} inspect={inspect} />
       <Traffic samples={samples} />
       <PortTable routes={cfg?.bridges || []} inspect={inspect} />

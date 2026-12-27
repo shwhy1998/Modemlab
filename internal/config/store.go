@@ -32,6 +32,7 @@ type Store struct {
 	sysfsDir           string
 	authKeysPath       string
 	sysupgradeConfPath string
+	aclPath, webPort   string
 
 	mu         sync.RWMutex
 	mockPON    model.PONConfig
@@ -45,12 +46,13 @@ type Store struct {
 
 func NewStore(mock bool) *Store {
 	return &Store{
-		mock:         mock,
-		run:          defaultCmdRunner,
+		mock:               mock,
+		run:                defaultCmdRunner,
 		iptvInitPath:       "/etc/init.d/iptv-mcast-iso",
 		sysfsDir:           "/sys/module/npu_pon/parameters",
 		authKeysPath:       "/etc/dropbear/authorized_keys",
 		sysupgradeConfPath: "/etc/sysupgrade.conf",
+		aclPath:            "/etc/config/modemlab",
 		mockPON: model.PONConfig{
 			Mode:            "10gepon_asym",
 			OperatorID:      "CTC",
@@ -473,16 +475,16 @@ func isValidIPv4Netmask(s string) bool {
 }
 
 var (
-	validHex6Re    = regexp.MustCompile(`^[0-9A-Fa-f]{6}$`)
-	validVendorRe  = regexp.MustCompile(`^[A-Za-z0-9]{4}$`)
-	validEquipRe   = regexp.MustCompile(`^[A-Za-z0-9._ -]{1,20}$`)
-	validVerRe     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,14}$`)
-	validOnuModRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,4}$`)
-	validDdmOffRe  = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$`)
-	validEponAuth  = map[string]bool{"": true, "auto": true, "loid": true, "mac": true}
-	validOmccVer   = map[string]bool{"": true, "0x86": true, "0xa0": true, "0xb0": true, "0xb4": true, "0xc0": true}
-	validEnhSec    = map[string]bool{"": true, "auto": true, "itu-hmac-sha256": true, "itu": true, "zte": true}
-	validMcastGEM  = map[string]bool{"": true, "auto": true, "on": true, "off": true}
+	validHex6Re   = regexp.MustCompile(`^[0-9A-Fa-f]{6}$`)
+	validVendorRe = regexp.MustCompile(`^[A-Za-z0-9]{4}$`)
+	validEquipRe  = regexp.MustCompile(`^[A-Za-z0-9._ -]{1,20}$`)
+	validVerRe    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,14}$`)
+	validOnuModRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,4}$`)
+	validDdmOffRe = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$`)
+	validEponAuth = map[string]bool{"": true, "auto": true, "loid": true, "mac": true}
+	validOmccVer  = map[string]bool{"": true, "0x86": true, "0xa0": true, "0xb0": true, "0xb4": true, "0xc0": true}
+	validEnhSec   = map[string]bool{"": true, "auto": true, "itu-hmac-sha256": true, "itu": true, "zte": true}
+	validMcastGEM = map[string]bool{"": true, "auto": true, "on": true, "off": true}
 )
 
 func validateDDMOffset(name, val string) error {

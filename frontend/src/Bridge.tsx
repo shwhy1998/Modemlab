@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import {
   Cpu,
   EthernetPort,
@@ -297,6 +297,12 @@ function Editor({
   )
 }
 
+function pauseLabel(port: PortPHYInfo) {
+  if (!port.pause_known) return "未知"
+  if (port.pause_rx !== port.pause_tx) return port.pause_rx ? "仅接收" : "仅发送"
+  return port.pause ? "开" : "关"
+}
+
 function PHYModal({
   port,
   close,
@@ -325,7 +331,7 @@ function PHYModal({
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent className="br-drawer">
+      <DialogContent className="br-drawer" data-ml-dirty={changed || undefined}>
         <div>
           <DialogTitle>{port.name.toUpperCase()} 物理层参数</DialogTitle>
           <DialogDescription>
@@ -355,18 +361,18 @@ function PHYModal({
               />
             </div>
           )}
-          <Toggle
+          {port.eee_known ? <Toggle
             label="EEE 节能以太网"
             hint="关闭可避免部分 2.5G 网卡唤醒抖动或降速"
             value={cfg.eee}
             set={(eee) => setCfg({ ...cfg, eee })}
-          />
-          <Toggle
+          /> : <small>无法读取 EEE 状态，保留原设置。</small>}
+          {port.pause_known ? <Toggle
             label="流控帧 (Pause RX/TX)"
-            hint="上下行速率不对称时有助于缓解突发微丢包"
+            hint={`当前流控：${pauseLabel(port)}。不切换时保留原有收发设置。`}
             value={cfg.pause}
             set={(pause) => setCfg({ ...cfg, pause })}
-          />
+          /> : <small>无法读取流控状态，保留原设置。</small>}
         </div>
         <div className="br-foot">
           <Button variant="outline" onClick={close}>
@@ -388,7 +394,7 @@ function PHYModal({
 }
 
 function Channels({ initial }: { initial: BridgePageConfig }) {
-  const { o, plan, notify, busy, pending } = useDevice()
+  const { o, plan, busy, pending } = useDevice()
   const [tab, setTab] = useSubTab<BridgeTab>("bridge", bridgeTabs, "channels")
   const [cfg, set] = useState(initial)
   const [port, setPort] = useState<string>()
@@ -399,9 +405,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
   const [phyPorts, setPhyPorts] = useState<PortPHYInfo[]>([])
   const [phyEditing, setPhyEditing] = useState<PortPHYInfo>()
   const [phyTick, setPhyTick] = useState(0)
-  const wasBusy = useRef(false)
-
-
+  const [phyState, setPhyState] = useState<"loading" | "ready" | "error">("loading")
 
   function switchTab(next: BridgeTab) {
     setTab(next)
@@ -409,21 +413,22 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
   }
 
   useEffect(() => {
-    if (wasBusy.current && !busy) setPhyTick((v) => v + 1)
-    wasBusy.current = busy
-  }, [busy])
-
-  useEffect(() => {
-    let alive = true
-    api<{ ports: PortPHYInfo[] }>("ports/phy")
+    if (tab !== "ports") return
+    const controller = new AbortController()
+    setPhyState("loading")
+    setPhyPorts([])
+    api<{ ports: PortPHYInfo[] }>("ports/phy", undefined,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
       .then((res) => {
-        if (alive) setPhyPorts(res.ports || [])
+        if (controller.signal.aborted) return
+        setPhyPorts(res.ports || [])
+        setPhyState(res.ports?.length ? "ready" : "error")
       })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [phyTick])
+      .catch(() => {
+        if (!controller.signal.aborted) setPhyState("error")
+      })
+    return () => controller.abort()
+  }, [tab, phyTick])
 
   const { bridges, management: m, offload } = cfg
   const { ppu } = o
@@ -557,8 +562,8 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
             </header>
 
             <section className="ml-pane-group first">
-              <div className="scroll br-channels-table">
-                <table>
+              <div className="scroll br-list br-channels-table">
+                <table aria-label="业务通道">
                   <thead>
                     <tr>
                       {[
@@ -571,7 +576,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                         "转发方式",
                         "操作",
                       ].map((col) => (
-                        <th key={col}>{col}</th>
+                        <th scope="col" key={col}>{col}</th>
                       ))}
                     </tr>
                   </thead>
@@ -614,16 +619,16 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                           <td>
                             <code>{b.name}</code>
                           </td>
-                          <td>
+                          <td data-label="光口入站">
                             <code>{tag(b.pon_mode, b.pon_vlan)}</code>
                           </td>
-                          <td>
+                          <td data-label="组播 VLAN">
                             <code>{b.mcast_vlan || "—"}</code>
                           </td>
-                          <td>
+                          <td data-label="网口出站">
                             <code>{tag(b.lan_mode, b.lan_vlan)}</code>
                           </td>
-                          <td>
+                          <td className="br-bound-ports" data-label="关联端口">
                             <code>{b.lan_ports.join(" · ").toUpperCase()}</code>
                           </td>
                           <td>
@@ -644,7 +649,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                                   : "软件桥接"}
                             </span>
                           </td>
-                          <td onClick={(e) => e.stopPropagation()}>
+                          <td className="br-row-actions" onClick={(e) => e.stopPropagation()}>
                             <Button
                               variant="ghost"
                               size="icon"
@@ -679,15 +684,20 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
               <div>
                 <h2>物理网口与 PHY</h2>
                 <small>
-                  查看 F7005TV3 1× 2.5G + 3× 1G 端口业务绑定、错包计数与 ethtool
-                  物理层协商参数。
+                  链路和速率随总览更新。手动刷新可读取 PHY 参数与错包、丢包计数。
                 </small>
               </div>
+              <Button variant="outline" size="sm" disabled={phyState === "loading" || busy}
+                onClick={() => setPhyTick((v) => v + 1)}>
+                {phyState === "loading" ? "读取中…" : "刷新 PHY"}
+              </Button>
             </header>
+            {phyState === "error" && <p role="alert" className="warning">PHY 读取失败，请刷新重试。</p>}
+            {dirty && <p className="warning">请先应用或还原通道转发草稿，再调整网口参数。</p>}
 
             <section className="ml-pane-group first">
-              <div className="scroll">
-                <table>
+              <div className="scroll br-list br-ports-table">
+                <table aria-label="物理网口与 PHY">
                   <thead>
                     <tr>
                       {[
@@ -699,7 +709,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                         "错包 / 丢包",
                         "PHY",
                       ].map((k) => (
-                        <th key={k}>{k}</th>
+                        <th scope="col" key={k}>{k}</th>
                       ))}
                     </tr>
                   </thead>
@@ -707,8 +717,8 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                     {lanPorts.map((id) => {
                       const ovPort = o.ports?.find((v) => v.name === id)
                       const phy = phyPorts.find((v) => v.name === id)
-                      const up = phy ? phy.link_up : !!ovPort?.up
-                      const speed = phy?.speed_mbps || ovPort?.speed_mbps || 0
+                      const up = ovPort?.up ?? phy?.link_up
+                      const speed = ovPort?.speed_mbps ?? phy?.speed_mbps ?? 0
                       const assigned = bridges.filter((b) =>
                         b.lan_ports.includes(id),
                       )
@@ -734,26 +744,26 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                           </td>
                           <td>
                             <span className={up ? "ml-pill-ok" : "ml-pill-muted"}>
-                              {up ? "已连接" : "未连接"}
+                              {up == null ? "—" : up ? "已连接" : "未连接"}
                             </span>
                           </td>
                           <td>
                             <code>
                               {up && speed
                                 ? speed >= 1000
-                                  ? `${speed / 1000} GbE${phy && !phy.autoneg ? " (锁定)" : ""}`
-                                  : `${speed} Mbps`
+                                  ? `${speed / 1000} GbE${phy?.autoneg_known && !phy.autoneg ? " (锁定)" : ""}`
+                                  : `${speed} Mbps${phy?.autoneg_known && !phy.autoneg ? " (锁定)" : ""}`
                                 : "—"}
                             </code>
                           </td>
-                          <td>
+                          <td className="br-port-mode">
                             <small className="mono">
                               {phy
-                                ? `EEE ${phy.eee ? "开" : "关"} · 流控 ${phy.pause ? "开" : "关"}`
+                                ? `EEE ${phy.eee_known ? (phy.eee ? "开" : "关") : "未知"} · 流控 ${pauseLabel(phy)}`
                                 : "—"}
                             </small>
                           </td>
-                          <td>
+                          <td className="br-assigned">
                             {assigned.length ? (
                               <div className="flex flex-wrap gap-1.5">
                                 {assigned.map((b) => (
@@ -785,16 +795,17 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                               </button>
                             )}
                           </td>
-                          <td>
+                          <td className="br-counters" data-label="错包 / 丢包">
                             <code className={errs > 0 ? "warning" : ""}>
-                              {errs} / {drops}
+                              {phy ? `${errs} / ${drops}` : "—"}
                             </code>
                           </td>
-                          <td>
+                          <td className="br-row-actions">
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={!phy || o.readonly || pending || busy}
+                              title={`调整 ${id.toUpperCase()} 物理层参数`}
+                              disabled={!phy?.autoneg_known || dirty || o.readonly || pending || busy}
                               onClick={() => phy && setPhyEditing(phy)}
                             >
                               <SlidersHorizontal size={14} />
