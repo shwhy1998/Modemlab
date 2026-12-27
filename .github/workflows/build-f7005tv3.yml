@@ -246,7 +246,8 @@ jobs:
           CONFIG_PACKAGE_mtd=y
           CONFIG_PACKAGE_ubi-utils=y
           CONFIG_PACKAGE_nand-utils=y
-          CONFIG_PACKAGE_ethtool=y
+          # CONFIG_PACKAGE_ethtool is not set
+          CONFIG_PACKAGE_ethtool-full=y
           CONFIG_PACKAGE_cpufreq=y
           # CONFIG_PACKAGE_luci is not set
           # CONFIG_PACKAGE_luci-base is not set
@@ -285,13 +286,14 @@ jobs:
             CONFIG_PACKAGE_ip-bridge=y \
             CONFIG_PACKAGE_zte-pon-tools=y \
             CONFIG_PACKAGE_kmod-zte-npu-pon=y \
-            CONFIG_PACKAGE_kmod-zte-direct-ge=y; do
+            CONFIG_PACKAGE_kmod-zte-direct-ge=y \
+            CONFIG_PACKAGE_ethtool-full=y; do
             if ! grep -qxF "$req" .config; then
               echo "ERROR: Missing required config line: $req" >&2
               exit 1
             fi
           done
-          grep -E 'CONFIG_TARGET_zte|f7005tv3|CONFIG_CCACHE|CONFIG_PACKAGE_(dropbear|nftables-json|kmod-nft-core|ip-full|ip-bridge|zte-pon-tools|kmod-zte-npu-pon|kmod-zte-direct-ge)=' .config || true
+          grep -E 'CONFIG_TARGET_zte|f7005tv3|CONFIG_CCACHE|CONFIG_PACKAGE_(dropbear|nftables-json|kmod-nft-core|ip-full|ip-bridge|zte-pon-tools|kmod-zte-npu-pon|kmod-zte-direct-ge|ethtool)=' .config || true
 
       - name: Download source packages
         working-directory: zwrt
