@@ -709,6 +709,9 @@ func TestLoginRateLimitAndJSONBodyLimit(t *testing.T) {
 		want := http.StatusUnauthorized
 		if i == 5 {
 			want = http.StatusTooManyRequests
+			if got := rec.Header().Get("Retry-After"); got != "1" {
+				t.Fatalf("lockout triggered: Retry-After = %q, want 1", got)
+			}
 		}
 		if rec.Code != want {
 			t.Fatalf("attempt %d: got %d, want %d (%s)", i, rec.Code, want, rec.Body.String())
@@ -722,6 +725,9 @@ func TestLoginRateLimitAndJSONBodyLimit(t *testing.T) {
 	h.ServeHTTP(recLocked, reqLocked)
 	if recLocked.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 during lockout, got %d", recLocked.Code)
+	}
+	if got := recLocked.Header().Get("Retry-After"); got != "1" {
+		t.Fatalf("during lockout: Retry-After = %q, want 1", got)
 	}
 
 	// Wait for lockout expiration -> login succeeds

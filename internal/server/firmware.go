@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -116,6 +117,7 @@ func (s *Server) handleFirmwareVerify(w http.ResponseWriter, r *http.Request) {
 				if part.FileName() != "" {
 					filename = filepath.Base(part.FileName())
 				}
+				defer part.Close()
 				src = part
 				break
 			}
@@ -144,7 +146,12 @@ func (s *Server) handleFirmwareVerify(w http.ResponseWriter, r *http.Request) {
 	closeErr := outFile.Close()
 	if copyErr != nil {
 		_ = os.Remove(fwPath)
-		writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("固件读取失败或超出大小限制: %v", copyErr))
+		var maxErr *http.MaxBytesError
+		if errors.As(copyErr, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("固件体积超出限制: %v", copyErr))
+		} else {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("固件读取失败: %v", copyErr))
+		}
 		return
 	}
 	if closeErr != nil {

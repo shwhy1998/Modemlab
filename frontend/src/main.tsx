@@ -1,0 +1,381 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { createRoot } from "react-dom/client"
+import {
+  Cable,
+  Gauge,
+  Waypoints,
+  ShieldCheck,
+  ScrollText,
+  Settings2,
+} from "lucide-react"
+import { Shell, hasDraft, type Theme } from "./Shell"
+import { Context, api, errorText, type Decision, type Auth } from "./shared"
+import type { OverviewResponse, ApplyResponse } from "./types"
+import type { Point } from "./Traffic"
+import { Session, Review, Recovery } from "./Session"
+import { Home } from "./Home"
+import { Pon } from "./Pon"
+import { Bridge } from "./Bridge"
+import { Security } from "./Settings"
+import { Maintenance } from "./Maintenance"
+import { Diagnostics } from "./Diagnostics"
+import "./style.css"
+
+const pages = [
+  ["overview", "总览", Gauge, Home],
+  ["pon", "光口认证", Cable, Pon],
+  ["bridge", "通道转发", Waypoints, Bridge],
+  ["security", "访问与安全", ShieldCheck, Security],
+  ["diag", "诊断与日志", ScrollText, Diagnostics],
+  ["system", "系统维护", Settings2, Maintenance],
+] as const
+const activePage = () => {
+  const key = location.hash.slice(1).split("/")[0]
+  return pages.find((p) => p[0] === key) || pages[0]
+}
+function pref(key: string, write?: string) {
+  try {
+    if (write) localStorage.setItem("modemlab_" + key, write)
+    return localStorage.getItem("modemlab_" + key)
+  } catch {
+    return null
+  }
+}
+function point(o: OverviewResponse): Point | null {
+  let down = 0
+  let up = 0
+  let hasDown = false
+  let hasUp = false
+  for (const v of o.ports || []) {
+    if (v.role !== "lan") continue
+    if (typeof v.tx_mbps === "number" && Number.isFinite(v.tx_mbps)) {
+      down += v.tx_mbps
+      hasDown = true
+    }
+    if (typeof v.rx_mbps === "number" && Number.isFinite(v.rx_mbps)) {
+      up += v.rx_mbps
+      hasUp = true
+    }
+  }
+  if (!hasDown || !hasUp) return null
+  return { time: Date.now(), down, up }
+}
+
+function Dashboard({
+  auth,
+  checkAuth,
+  themePref,
+  theme,
+}: {
+  auth: Auth
+  checkAuth: () => void
+  themePref: Theme
+  theme: (t: Theme) => void
+}) {
+  const [[page, title, , Page], navigate] = useState(activePage)
+  const [o, update] = useState<OverviewResponse>()
+  const [samples, append] = useState<Point[]>([])
+  const [paused, pause] = useState(false)
+  const [offline, connection] = useState("")
+  const [busy, wait] = useState(false),
+    locked = useRef(false)
+  const [notice, notify] = useState("")
+  const [decision, confirm] = useState<Decision>()
+  const [epoch, reload] = useState(0)
+  const [ip, redirect] = useState("")
+  const [refresh, request] = useState(0)
+  const pending = !!o?.rollback?.pending
+  const token = useRef("")
+  const generation = useRef(0)
+  const frozen = useRef(false),
+    gap = useRef(false)
+  function refreshConfig() {
+    reload((v) => v + 1)
+    redirect("")
+    confirm(undefined)
+  }
+  const lastHash = useRef(location.hash || "#" + page)
+  useEffect(() => {
+    const hash = () => {
+      const next = activePage()
+      const targetHash = location.hash || "#" + next[0]
+      if (next[0] !== page && hasDraft()) {
+        history.replaceState(null, "", lastHash.current)
+        window.dispatchEvent(new Event("ml-navigation-cancelled"))
+        confirm({
+          title: "放弃未应用的变更？",
+          detail: "当前页面有未应用的变更，离开后将丢失未保存内容。",
+          label: "放弃并离开",
+          danger: true,
+          local: true,
+          run: async () => {
+            lastHash.current = targetHash
+            history.replaceState(null, "", targetHash)
+            navigate(next)
+            window.scrollTo(0, 0)
+          },
+        })
+        return
+      }
+      lastHash.current = targetHash
+      if (next[0] !== page) {
+        navigate(next)
+        window.scrollTo(0, 0)
+      }
+    }
+    const leave = (event: BeforeUnloadEvent) => {
+      if (hasDraft()) {
+        event.preventDefault()
+        event.returnValue = true
+      }
+    }
+    window.addEventListener("hashchange", hash)
+    window.addEventListener("beforeunload", leave)
+    return () => {
+      window.removeEventListener("hashchange", hash)
+      window.removeEventListener("beforeunload", leave)
+    }
+  }, [page])
+  useEffect(() => {
+    document.title = title + " · Modemlab"
+  }, [title])
+  useEffect(() => {
+    if (!notice) return
+    const t = setTimeout(() => notify(""), 5500)
+    return () => clearTimeout(t)
+  }, [notice])
+  useEffect(() => {
+    const controller = new AbortController()
+    let running = false
+    async function poll() {
+      if (running) return
+      running = true
+      const current = generation.current
+      try {
+        const data = await api<OverviewResponse>(
+          "overview",
+          undefined,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        )
+        if (controller.signal.aborted || generation.current !== current) return
+        connection("")
+        const next = data.rollback?.pending ? data.rollback.token : ""
+        if (token.current !== next) {
+          if (token.current) refreshConfig()
+          if (next) confirm(undefined)
+          token.current = next
+        }
+        update(data)
+        if (!frozen.current) {
+          const next = point(data)
+          if (!next) {
+            gap.current = true
+          } else {
+            const sample = { ...next, gap: gap.current }
+            gap.current = false
+            append((points) => [
+              ...points.filter((p) => p.time > sample.time - 900000),
+              sample,
+            ])
+          }
+        }
+      } catch (e) {
+        gap.current = true
+        if (!controller.signal.aborted)
+          connection("设备连接中断，正在重试 · " + errorText(e))
+      } finally {
+        running = false
+      }
+    }
+    poll()
+    const timer = setInterval(poll, 2000)
+    const visibility = () => {
+      if (!document.hidden) poll()
+    }
+    document.addEventListener("visibilitychange", visibility)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", visibility)
+    }
+  }, [refresh])
+  const execute = useCallback(async (fn: () => Promise<void>) => {
+    if (locked.current) return
+    locked.current = true
+    wait(true)
+    notify("")
+    try {
+      await fn()
+    } catch (e) {
+      notify(errorText(e))
+    } finally {
+      locked.current = false
+      wait(false)
+    }
+  }, [])
+  function plan(path: string, payload: object, title: string) {
+    if (pending) return
+    execute(async () => {
+      const preview = await api<ApplyResponse>(path, {
+        ...payload,
+        dry_run: true,
+      })
+      confirm({
+        title: title + " · 变更预览",
+        detail: preview.summary,
+        steps: preview.planned_steps,
+        run: async () => {
+          const result = await api<ApplyResponse>(path, {
+            ...payload,
+            dry_run: false,
+          })
+          notify(result.summary)
+          if (!result.applied) return
+          generation.current++
+          if (result.rollback?.pending) {
+            token.current = result.rollback.token
+            update((prev) => prev && { ...prev, rollback: result.rollback })
+            const addr = result.new_management_ip
+            if (addr && addr !== location.hostname && !o?.mock_mode)
+              redirect(addr)
+          } else refreshConfig()
+          request((v) => v + 1)
+        },
+      })
+    })
+  }
+  function finish(action: "confirm" | "rollback") {
+    if (!o?.rollback?.pending || o.readonly) return
+    const current = o.rollback.token
+    execute(async () => {
+      const res = await api<{ message: string }>("apply/" + action, {
+        token: current,
+      })
+      generation.current++
+      notify(res.message)
+      token.current = ""
+      update((prev) => prev && { ...prev, rollback: null })
+      refreshConfig()
+      request((v) => v + 1)
+    })
+  }
+  if (!o)
+    return (
+      <div role="status" className="grid min-h-dvh place-items-center">
+        {offline || "正在读取设备状态…"}
+      </div>
+    )
+  const readonly = o.readonly
+  return (
+    <Context.Provider
+      value={{
+        o,
+        auth,
+        checkAuth,
+        busy,
+        pending,
+        execute,
+        confirm,
+        plan,
+        notify,
+      }}
+    >
+      <Shell
+        page={page}
+        title={title}
+        pages={pages}
+        paused={paused}
+        togglePause={() => {
+          gap.current = true
+          frozen.current = !paused
+          pause(!paused)
+        }}
+        offline={!!offline}
+        themePref={themePref}
+        theme={theme}
+      >
+        {offline && (
+          <p role="alert" className="warning">
+            {offline}
+          </p>
+        )}
+        {auth.empty_password && page !== "security" && (
+          <a className="warning" href="#security">
+            管理员密码为空，前往设置 →
+          </a>
+        )}
+        {o.rollback?.pending && (
+          <Recovery
+            status={o.rollback}
+            ip={ip}
+            finish={finish}
+            busy={busy || readonly || !!offline}
+          />
+        )}
+        <Page key={page + epoch} samples={samples} />
+      </Shell>
+      {notice && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 rounded-xl px-5 py-3 bg-[var(--text)] text-[var(--card)] shadow-lg w-max max-w-[90vw] z-50 break-words"
+        >
+          {notice}
+        </div>
+      )}
+      {decision && (!pending || decision.local) && (
+        <Review
+          decision={decision}
+          readonly={readonly}
+          close={() => confirm(undefined)}
+          submit={() => {
+            if (
+              (!readonly || decision.local) &&
+              (!pending || decision.local) &&
+              !busy
+            ) {
+              confirm(undefined)
+              execute(decision.run)
+            }
+          }}
+        />
+      )}
+    </Context.Provider>
+  )
+}
+
+const system = matchMedia("(prefers-color-scheme: dark)")
+function applyTheme(t: Theme) {
+  const dark = t === "dark" || (t === "system" && system.matches)
+  document.documentElement.classList.toggle("night", dark)
+}
+function App() {
+  const [themePref, set] = useState<Theme>(() => {
+    const saved = pref("theme_pref")
+    const initial = saved === "dark" || saved === "light" ? saved : "system"
+    applyTheme(initial)
+    return initial
+  })
+  useEffect(() => {
+    const update = () => applyTheme(themePref)
+    system.addEventListener("change", update)
+    return () => system.removeEventListener("change", update)
+  }, [themePref])
+  function theme(next: Theme) {
+    applyTheme(next)
+    set(next)
+    pref("theme_pref", next)
+  }
+  return (
+    <Session>
+      {(auth, checkAuth) => (
+        <Dashboard
+          auth={auth}
+          checkAuth={checkAuth}
+          themePref={themePref}
+          theme={theme}
+        />
+      )}
+    </Session>
+  )
+}
+createRoot(document.getElementById("root")!).render(<App />)

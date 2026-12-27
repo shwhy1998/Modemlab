@@ -184,6 +184,12 @@ func TestPlanBridgeValidation(t *testing.T) {
 		{"invalid mgmt netmask non-contiguous", func(c *model.BridgePageConfig) { c.Management.Netmask = "255.0.255.0" }},
 		{"invalid mgmt netmask zero", func(c *model.BridgePageConfig) { c.Management.Netmask = "0.0.0.0" }},
 		{"invalid mgmt gateway", func(c *model.BridgePageConfig) { c.Management.Gateway = "bad-gw" }},
+		{"invalid mgmt dns", func(c *model.BridgePageConfig) { c.Management.DNS = "114.114.114.114 bad-dns" }},
+		{"unsafe mgmt dns", func(c *model.BridgePageConfig) { c.Management.DNS = "8.8.8.8';reboot" }},
+		{"mtu too small", func(c *model.BridgePageConfig) { c.Bridges[0].MTU = 500 }},
+		{"mtu too large", func(c *model.BridgePageConfig) { c.Bridges[0].MTU = 9001 }},
+		{"invalid bridge mac", func(c *model.BridgePageConfig) { c.Bridges[0].MACAddr = "not-a-mac" }},
+		{"unsafe bridge mac", func(c *model.BridgePageConfig) { c.Bridges[0].MACAddr = "00:11:22:33:44:55';reboot" }},
 		{"deleted management bridge", func(c *model.BridgePageConfig) { c.Bridges = c.Bridges[1:] }},
 	}
 
@@ -227,5 +233,35 @@ func TestPlanNTPAndExportBundle(t *testing.T) {
 	bundle := st.ExportBundle(model.PPUStatus{})
 	if !bundle.NTP.Enabled || len(bundle.NTP.Servers) == 0 {
 		t.Fatalf("expected ExportBundle to include NTP config, got %+v", bundle.NTP)
+	}
+}
+
+func TestPlanSSHAndParseDropbearInterface(t *testing.T) {
+	st := NewStore(true)
+	stepsAll, err := st.PlanSSH(model.SSHConfig{
+		Enabled:          true,
+		Port:             22,
+		PasswordAuth:     true,
+		RootPasswordAuth: true,
+		Interface:        "all",
+	})
+	if err != nil {
+		t.Fatalf("expected Interface=all to succeed, got %v", err)
+	}
+	if !strings.Contains(strings.Join(stepsAll, "\n"), "uci delete dropbear.main.Interface") {
+		t.Fatalf("expected Interface=all to emit uci delete, got %v", stepsAll)
+	}
+	if _, err := st.PlanSSH(model.SSHConfig{
+		Enabled:          true,
+		Port:             22,
+		PasswordAuth:     true,
+		RootPasswordAuth: true,
+		Interface:        "wan';reboot",
+	}); err == nil {
+		t.Fatalf("expected invalid SSH Interface to be rejected")
+	}
+	_, parsed := ParseDropbearUCI("dropbear.main=dropbear\ndropbear.main.enable='1'\ndropbear.main.Port='22'\n")
+	if parsed.Interface != "all" {
+		t.Fatalf("expected omitted Interface in dropbear UCI to parse as 'all', got %q", parsed.Interface)
 	}
 }

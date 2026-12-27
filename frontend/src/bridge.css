@@ -1,0 +1,331 @@
+.br-scene {
+  min-width: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.br-scene section {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 18px 0;
+  min-width: 0;
+}
+.br-scene > section:first-child {
+  padding-top: 0;
+}
+.br-scene > section + section,
+.br-settings {
+  border-top: 1px solid var(--line);
+}
+.br-scene h2 {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.br-scene small,
+.br-drawer small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.br-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.br-heading h2 small {
+  margin-left: 8px;
+}
+.br-scene .scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.br-scene .scroll > table {
+  width: 100%;
+  min-width: 710px;
+  white-space: nowrap;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+.br-scene .scroll :is(th, td) {
+  font-weight: 400;
+  padding: 0 10px;
+  height: 39px;
+}
+.br-scene .scroll th {
+  height: 31px;
+  background: var(--rail);
+  color: var(--muted);
+}
+.br-scene .scroll :is(td, th):last-child {
+  text-align: right;
+  width: 1%;
+  color: var(--muted);
+}
+.br-scene .scroll :is(th, td):first-child {
+  width: 16%;
+}
+.br-scene .scroll tbody tr {
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.br-scene .scroll tbody tr:hover,
+.br-scene .scroll tbody tr:focus-within {
+  background: var(--soft);
+}
+.br-scene .scroll tbody tr + tr {
+  border-top: 1px solid var(--line);
+}
+.br-scene .scroll td:last-child svg {
+  margin-left: auto;
+}
+.br-scene .scroll td:last-child button {
+  width: 30px;
+  height: 30px;
+}
+.br-scene .scroll td:last-child button svg {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.br-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+.br-name svg {
+  color: var(--muted);
+}
+.br-scene .broadband .br-name svg,
+.ml-pane .broadband .br-name svg,
+.br-changed {
+  color: var(--blue);
+}
+.br-scene .iptv .br-name svg,
+.ml-pane .iptv .br-name svg {
+  color: var(--purple);
+}
+.br-name .br-live {
+  color: var(--green);
+}
+.br-channels-table tbody tr {
+  cursor: pointer;
+}
+.br-channels-table td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+.br-channels-table td:last-child button {
+  width: 30px;
+  height: 30px;
+}
+.br-channels-table td:last-child button svg {
+  width: 14px;
+  height: 14px;
+}
+.br-active:before {
+  content: "";
+  display: inline-block;
+  vertical-align: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 7px;
+  background: var(--green);
+}
+.br-link + .br-link {
+  margin-left: 10px;
+}
+.br-link:hover {
+  color: var(--blue);
+}
+.br-scene code,
+.br-scene input,
+.br-link,
+.br-drawer input {
+  font-family: ui-monospace, Consolas, monospace;
+}
+.br-settings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+}
+.br-settings section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.br-settings section:first-child {
+  padding-right: 28px;
+}
+.br-settings section + section {
+  padding-left: 28px;
+  border-left: 1px solid var(--line);
+}
+.br-settings .fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.br-settings .toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  font-size: 13px;
+}
+.br-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+  backdrop-filter: blur(8px);
+  padding: 14px 0 18px;
+  border-top: 1px solid var(--line);
+  z-index: 3;
+  flex-wrap: wrap;
+}
+.br-dirty {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  position: sticky;
+  bottom: 0;
+  background: var(--paper);
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  z-index: 3;
+  flex-wrap: wrap;
+}
+.br-dirty > small,
+.br-dirty > p {
+  margin-right: auto;
+}
+[data-slot="dialog-content"].br-drawer {
+  inset: 0 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  translate: none;
+  width: min(416px, 100%);
+  max-width: none;
+  height: 100dvh;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 22px 22px 0;
+  box-shadow: -6px 0 24px #1622350a;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.br-drawer [data-slot="dialog-title"] {
+  font-size: 16px;
+}
+.br-drawer [data-slot="dialog-description"] {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 6px;
+}
+.br-drawer > .br-drawer-body {
+  flex: 1 0 auto;
+  align-content: start;
+  padding-bottom: 12px;
+}
+.br-drawer .br-pair {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  align-items: end;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.br-drawer .br-pair > div {
+  min-width: 0;
+}
+.br-drawer .br-port {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 2px;
+  font-size: 12px;
+}
+.br-port[aria-pressed="true"] {
+  background: var(--soft);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .br-drawer[data-state="open"] {
+    animation: br-enter 0.18s ease-out;
+  }
+  @keyframes br-enter {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+}
+@media (max-width: 960px) {
+  .br-settings {
+    grid-template-columns: 1fr;
+  }
+  .br-settings section:first-child {
+    padding-right: 0;
+  }
+  .br-settings section + section {
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .br-scene .scroll :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--paper);
+    width: auto;
+  }
+  .br-scene .scroll th:first-child {
+    background: var(--rail);
+  }
+  .br-scene .scroll tbody tr:hover td:first-child,
+  .br-scene .scroll tbody tr:focus-within td:first-child {
+    background: var(--soft);
+  }
+}
+@media (max-width: 450px) {
+  [data-slot="dialog-content"].br-drawer {
+    padding: 18px 14px 0;
+  }
+  .br-drawer .br-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .br-drawer [role="tab"] {
+    font-size: 12px;
+  }
+  .br-settings .fields {
+    grid-template-columns: 1fr;
+  }
+  .br-dirty {
+    gap: 6px;
+  }
+}

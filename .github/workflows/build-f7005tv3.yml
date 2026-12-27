@@ -39,11 +39,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '>=22.13.0 <23'
 
       - name: Verify and build Modemlab binary
         run: |
-          node --check web/app.js
+          npm ci --prefix frontend
+          npm run build --prefix frontend
           go vet ./...
           go test -count=1 ./...
           mkdir -p modemlab_bin

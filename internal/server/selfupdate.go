@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -209,6 +210,7 @@ func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if part.FormName() == "binary" || part.FormName() == "file" {
+				defer part.Close()
 				src = part
 				break
 			}
@@ -237,7 +239,12 @@ func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
 	written, copyErr := io.Copy(io.MultiWriter(outFile, hasher), io.LimitReader(src, maxBytes+1))
 	closeErr := outFile.Close()
 	if copyErr != nil {
-		writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("文件读取失败或超出大小限制: %v", copyErr))
+		var maxErr *http.MaxBytesError
+		if errors.As(copyErr, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("文件体积超出限制: %v", copyErr))
+		} else {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("文件读取失败: %v", copyErr))
+		}
 		return
 	}
 	if closeErr != nil {

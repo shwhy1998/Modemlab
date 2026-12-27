@@ -19,13 +19,14 @@ import (
 	"modemlab/internal/server"
 )
 
-const appVersion = "0.2.1"
+const appVersion = "0.3.0"
 
 func autoDetectWebDir() string {
-	candidates := []string{"web"}
+	assets := filepath.Join("web", "dist")
+	candidates := []string{assets}
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
-		candidates = append(candidates, filepath.Join(dir, "web"), filepath.Join(dir, "..", "web"))
+		candidates = append(candidates, filepath.Join(dir, assets), filepath.Join(dir, "..", assets))
 	}
 	for _, c := range candidates {
 		if info, err := os.Stat(filepath.Join(c, "index.html")); err == nil && !info.IsDir() {
@@ -59,6 +60,9 @@ func main() {
 	}
 
 	col := collector.New(*mockMode, appVersion)
+	sampleCtx, stopSampling := context.WithCancel(context.Background())
+	defer stopSampling()
+	go col.RunHistory(sampleCtx)
 	store := config.NewStore(*mockMode)
 	rb := apply.NewManager(*mockMode, *readOnly)
 	srv := server.New(col, store, rb, *mockMode, *readOnly)
@@ -84,16 +88,19 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	log.SetOutput(os.Stdout)
 	go func() {
 		log.Printf("Modemlab %s listening on %s (mock=%v, readonly=%v, auth=%v)", appVersion, *listenAddr, *mockMode, *readOnly, !*noAuth)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server error: %v", err)
+			fmt.Fprintf(os.Stderr, "server error: %v\n", err)
+			os.Exit(1)
 		}
 	}()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	<-sigCh
+	stopSampling()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
