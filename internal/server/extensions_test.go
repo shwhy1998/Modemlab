@@ -50,6 +50,7 @@ func TestExtensionsEndpoints(t *testing.T) {
 		t.Fatalf("POST /api/v1/ports/phy status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
+	confirmExtension(t, srv, rec)
 	// 3. POST /api/v1/system/ppu-selftest
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/system/ppu-selftest", nil))
@@ -79,6 +80,7 @@ func TestExtensionsEndpoints(t *testing.T) {
 		t.Fatalf("POST /api/v1/system/acl status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
+	confirmExtension(t, srv, rec)
 	// 5. GET & POST /api/v1/system/hardware
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/system/hardware", nil))
@@ -131,5 +133,16 @@ func TestExtensionsEndpoints(t *testing.T) {
 	h.ServeHTTP(rec, injReq)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected malicious Host port to be safely ignored, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func confirmExtension(t *testing.T, srv *Server, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	var res model.ApplyResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || res.Rollback == nil || res.Rollback.Phase != "ready" || res.Rollback.RemainingSec != 60 {
+		t.Fatalf("missing 60s confirmation: %s", rec.Body.String())
+	}
+	if err := srv.rb.Confirm(res.Rollback.Token); err != nil {
+		t.Fatal(err)
 	}
 }

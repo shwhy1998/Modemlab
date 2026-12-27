@@ -53,8 +53,9 @@ export function useSubTab<T extends string>(
         setState(fallback)
       }
     }
-    window.addEventListener("hashchange", sync)
-    return () => window.removeEventListener("hashchange", sync)
+    // A raw hash change may still be rejected by the dashboard's draft guard.
+    window.addEventListener("ml-route-accepted", sync)
+    return () => window.removeEventListener("ml-route-accepted", sync)
   }, [page, fallback, valid])
   const setTab = (next: T) => {
     setState(next)
@@ -123,6 +124,7 @@ export type Auth = {
 }
 type Controls = {
   o: OverviewResponse
+  offline: boolean
   auth: Auth
   pending: boolean
   busy: boolean

@@ -65,6 +65,12 @@ func main() {
 	go col.RunHistory(sampleCtx)
 	store := config.NewStore(*mockMode)
 	rb := apply.NewManager(*mockMode, *readOnly)
+	if !*mockMode && !*readOnly {
+		if err := store.InitACL(*listenAddr); err != nil {
+			log.Fatalf("管理白名单初始化失败: %v", err)
+		}
+		rb.SetACLSync(store.SyncSSHACL)
+	}
 	srv := server.New(col, store, rb, *mockMode, *readOnly)
 	if !*noAuth {
 		pass := *authPass

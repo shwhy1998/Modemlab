@@ -319,18 +319,76 @@ dd {
 .ml-login [role="alert"] {
   overflow-wrap: anywhere;
 }
-.ml-recovery {
-  position: sticky;
-  top: 52px;
-  z-index: 17;
-  box-shadow: var(--shadow);
-  border-color: var(--warn);
+.ml-preview-values {
+  border-block: 1px solid var(--line);
 }
-.ml-recovery .flex {
+.ml-preview-values > div {
+  padding-block: 8px;
+}
+.ml-preview-values dt {
+  flex: none;
+}
+.ml-preview-values dd {
+  min-width: 0;
+  font-weight: 500;
+}
+.ml-preview-steps summary {
+  width: fit-content;
+  color: var(--blue);
+  cursor: pointer;
+  font-size: 13px;
+}
+.ml-preview-steps pre {
+  margin-top: 10px;
+  scrollbar-width: thin;
+}
+section.ml-recovery {
+  position: sticky;
+  top: 48px;
+  z-index: 17;
+  display: grid;
+  gap: 8px;
+  padding: 10px 16px;
+  box-shadow: var(--shadow);
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--line));
+}
+.ml-recovery-row,
+.ml-recovery-status {
+  display: flex;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ml-recovery-status {
+  justify-content: flex-start;
+  gap: 2px 12px;
+}
+.ml-recovery-status h2 {
+  font-size: 14px;
+}
+.ml-recovery-status strong {
+  color: var(--warn);
+  font-size: 14px;
+  margin-right: 4px;
+}
+.ml-recovery-row > .flex {
+  margin-left: auto;
   flex-wrap: wrap;
 }
 .ml-recovery progress {
   display: block;
+}
+@media (max-width: 520px) {
+  section.ml-recovery {
+    padding: 10px 12px;
+  }
+  .ml-recovery-row > .flex {
+    width: 100%;
+  }
+  .ml-recovery-row button {
+    flex: 1;
+  }
 }
 [data-slot="dialog-overlay"] {
   background: #10182835;
@@ -746,13 +804,22 @@ dd {
   }
   .ml-pane-nav {
     flex-direction: row;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    gap: 6px;
+    overflow: visible;
   }
   .ml-pane-item {
     width: auto;
+    gap: 6px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+    line-height: 1.3;
     white-space: nowrap;
+    border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+    background: var(--paper);
+  }
+  .ml-pane-item[aria-current="page"] {
+    border-color: color-mix(in srgb, var(--blue) 45%, transparent);
   }
   .ml-pane-ops {
     margin-top: 0;
@@ -774,6 +841,17 @@ dd {
   }
 }
 @media (max-width: 640px) {
+  .ml-pane-side {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+  .ml-pane-nav {
+    gap: 5px;
+  }
+  .ml-pane-item {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
   .ml-pane-row,
   .ml-pane-form .field label {
     grid-template-columns: minmax(0, 1fr);

@@ -434,7 +434,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "message": "变更已正式落盘"})
+	writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "message": "变更已确认"})
 }
 
 func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {

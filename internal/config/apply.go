@@ -170,6 +170,9 @@ func (s *Store) ApplySSH(cfg model.SSHConfig) error {
 	if err := writeAuthorizedKeysAtomic(s.getAuthKeysPath(), cleanedKeys); err != nil {
 		return err
 	}
+	if err := s.SyncSSHACL(); err != nil {
+		return err
+	}
 	return s.runStep("/etc/init.d/dropbear", "restart")
 }
 

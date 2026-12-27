@@ -311,6 +311,106 @@
     background: var(--soft);
   }
 }
+/* Keep one set of controls and the original column headings for screen readers. */
+@media (max-width: 840px) {
+  .br-list.scroll > table,
+  .br-list tbody {
+    display: block;
+    white-space: normal;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .br-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .br-list tbody tr {
+    display: grid;
+    align-items: center;
+    gap: 5px 8px;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
+  }
+  .br-list tbody td {
+    padding: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .br-list .br-name {
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .br-list .br-name small,
+  .br-list [data-label]::before {
+    color: var(--muted);
+    font-weight: 400;
+    font-size: 11px;
+  }
+  .br-list [data-label]::before {
+    content: attr(data-label);
+    display: block;
+  }
+  .br-list .br-row-actions {
+    grid-area: 1 / -2;
+    justify-self: end;
+  }
+  .br-list .br-row-actions button {
+    height: 36px;
+    width: auto;
+    min-width: 36px;
+    padding: 0 5px;
+    gap: 4px;
+  }
+  .br-channels-table tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .br-channels-table .br-bound-ports {
+    grid-column: span 2;
+  }
+  .br-channels-table td[colspan] {
+    grid-column: 1 / -1;
+  }
+  .br-ports-table tr {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+  .br-ports-table .br-port-mode {
+    grid-column: 1 / 3;
+  }
+  .br-port-mode small {
+    font-size: 12px;
+  }
+  .br-ports-table .br-counters {
+    grid-area: 2 / 3 / 3 / -1;
+    text-align: right;
+  }
+  .br-ports-table .br-counters::before {
+    display: inline;
+    margin-right: 6px;
+  }
+  .br-ports-table .br-assigned {
+    grid-column: 1 / -1;
+  }
+  .br-assigned .br-link {
+    min-height: 30px;
+    color: var(--blue);
+    text-align: left;
+  }
+  .br-assigned .br-link + .br-link {
+    margin-left: 4px;
+  }
+}
+@media (max-width: 360px) {
+  .br-ports-table .br-name svg {
+    display: none;
+  }
+  .br-ports-table tbody tr {
+    column-gap: 5px;
+  }
+}
 @media (max-width: 450px) {
   [data-slot="dialog-content"].br-drawer {
     padding: 18px 14px 0;

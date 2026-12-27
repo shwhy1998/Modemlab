@@ -37,6 +37,7 @@ type Manager struct {
 	mu                     sync.Mutex
 	pending                *pendingState
 	preparing, maintenance bool
+	syncACL                func() error
 }
 
 type fileSnapshot struct {
@@ -63,6 +64,8 @@ type pendingState struct {
 	sysfs                       []sysfsSnapshot
 	timer                       *time.Timer
 	onRollback                  func()
+	undo, commit                func() error
+	committing                  bool
 	applying, restoring, failed bool
 }
 
@@ -166,11 +169,11 @@ func (m *Manager) statusLocked() *model.RollbackStatus {
 		phase = "restoring"
 	case m.pending.failed:
 		phase = "failed"
-	case m.pending.applying:
+	case m.pending.applying || m.pending.committing:
 		phase = "applying"
 	}
 	rem := int((time.Until(m.pending.deadlineAt) + time.Second - 1) / time.Second)
-	if rem < 0 {
+	if rem < 0 || phase != "ready" {
 		rem = 0
 	}
 	return &model.RollbackStatus{
@@ -196,6 +199,26 @@ func (m *Manager) ReserveMaintenance() (release func(), err error) {
 		m.maintenance = false
 		m.mu.Unlock()
 	}), nil
+}
+
+// SetACLSync runs after restoring Dropbear configuration, before restarting it.
+func (m *Manager) SetACLSync(syncACL func() error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.syncACL = syncACL
+}
+
+// BeginRuntime reserves the same exclusive slot for scoped, in-memory snapshots.
+// The caller captures the device state before its first write. No unrelated
+// config files or services should be touched when reversing these operations.
+func (m *Manager) BeginRuntime(scope string, undo, commit func() error) (*model.RollbackStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.readOnly || undo == nil || m.preparing || m.pending != nil || m.maintenance {
+		return nil, errors.New("只读模式或存在未完成的配置变更或维护任务")
+	}
+	m.pending = &pendingState{scope: scope, token: randomToken(), startedAt: time.Now(), applying: true, undo: undo, commit: commit}
+	return m.statusLocked(), nil
 }
 
 func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.RollbackStatus, error) {
@@ -239,10 +262,12 @@ func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.Rollbac
 		domain:     detectDomain(scope),
 		startedAt:  now,
 		applying:   true,
-		snapDir:    snapDir,
 		files:      files,
 		sysfs:      sysfs,
 		onRollback: onRollback,
+	}
+	if !m.mock && !m.readOnly {
+		st.snapDir = snapDir
 	}
 	m.pending = st
 	return m.statusLocked(), nil
@@ -335,7 +360,7 @@ func (m *Manager) Confirm(token string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("确认令牌不匹配")
 	}
-	if st.applying {
+	if st.applying || st.committing {
 		m.mu.Unlock()
 		return errors.New("配置尚未生效，无法确认")
 	}
@@ -346,9 +371,24 @@ func (m *Manager) Confirm(token string) error {
 	if st.timer != nil {
 		st.timer.Stop()
 	}
+	if st.commit != nil {
+		st.committing = true
+		m.mu.Unlock()
+		err := st.commit()
+		m.mu.Lock()
+		st.committing = false
+		if err != nil {
+			// Transfer ownership directly to recovery. A timer cannot report
+			// whether the rollback succeeded or needs a manual retry.
+			if restoreErr := m.restoreLocked(st); restoreErr != nil {
+				return fmt.Errorf("保存失败: %w；%w", err, restoreErr)
+			}
+			return fmt.Errorf("保存失败，已自动回滚: %w", err)
+		}
+	}
 	m.pending = nil
 	m.mu.Unlock()
-	if !m.mock && !m.readOnly {
+	if st.snapDir != "" {
 		return os.RemoveAll(st.snapDir)
 	}
 	return nil
@@ -361,33 +401,41 @@ func (m *Manager) rollback(token string, abort bool) error {
 	st := m.pending
 	if st == nil {
 		m.mu.Unlock()
-		return nil
+		return errors.New("当前没有待回滚的配置变更")
 	}
 	if token == "" || token != st.token {
 		m.mu.Unlock()
 		return fmt.Errorf("回滚令牌不匹配")
 	}
-	if st.applying != abort {
+	if st.committing || st.applying != abort {
 		m.mu.Unlock()
 		return errors.New("配置阶段已变化，请刷新后重试")
 	}
-	st.applying = false
 	if st.restoring {
 		m.mu.Unlock()
 		return fmt.Errorf("正在回滚配置")
 	}
+	return m.restoreLocked(st)
+}
+
+// restoreLocked takes ownership of m.mu and always returns unlocked.
+// Keep the pending slot reserved, but never hold the mutex over callbacks or I/O.
+func (m *Manager) restoreLocked(st *pendingState) error {
+	st.applying = false
 	st.restoring = true
 	if st.timer != nil {
 		st.timer.Stop()
 	}
-	run := m.run
+	run, syncACL := m.run, m.syncACL
 	m.mu.Unlock()
 	if st.onRollback != nil {
 		st.onRollback()
 	}
 	var err error
-	if !m.mock && !m.readOnly {
-		err = st.restore(run)
+	if st.undo != nil {
+		err = st.undo()
+	} else if !m.mock && !m.readOnly {
+		err = st.restore(run, syncACL)
 		if err == nil {
 			err = os.RemoveAll(st.snapDir)
 		}
@@ -458,7 +506,7 @@ func restoreFile(f fileSnapshot, dir string) error {
 	return os.Rename(tmp.Name(), f.SrcPath)
 }
 
-func (st *pendingState) restore(run Runner) error {
+func (st *pendingState) restore(run Runner, syncACL func() error) error {
 	var errs []error
 	check := func(err error) {
 		if err != nil {
@@ -529,6 +577,12 @@ func (st *pendingState) restore(run Runner) error {
 		command("/etc/init.d/sysntpd", "restart")
 	}
 	if st.affects("dropbear") {
+		if syncACL != nil {
+			if err := syncACL(); err != nil {
+				check(fmt.Errorf("同步 SSH 白名单失败: %w", err))
+				return errors.Join(errs...)
+			}
+		}
 		command("/etc/init.d/dropbear", "restart")
 	}
 	return errors.Join(errs...)

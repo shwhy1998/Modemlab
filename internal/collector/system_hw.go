@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"modemlab/internal/model"
+	"modemlab/internal/phy"
 )
 
 var f7005LanPorts = []struct {
@@ -89,6 +90,8 @@ func (c *Collector) CollectPortPHY(overrides map[string]model.PortPHYConfig) []m
 					out[i].SpeedMbps = ov.SpeedMbps
 				}
 			}
+			out[i].AutoKnown, out[i].EEEKnown, out[i].PauseKnown = true, true, true
+			out[i].PauseRX, out[i].PauseTX = out[i].Pause, out[i].Pause
 		}
 		return out
 	}
@@ -117,30 +120,11 @@ func (c *Collector) CollectPortPHY(overrides map[string]model.PortPHYConfig) []m
 		info.RxDropped = readUint64File(filepath.Join(base, "statistics/rx_dropped"))
 		info.TxDropped = readUint64File(filepath.Join(base, "statistics/tx_dropped"))
 
-		if raw, err := runCmd("ethtool", spec.name); err == nil {
-			for _, line := range strings.Split(raw, "\n") {
-				t := strings.TrimSpace(line)
-				if strings.HasPrefix(t, "Auto-negotiation:") {
-					info.AutoNeg = strings.Contains(strings.ToLower(t), "on")
-				}
-			}
-		}
-		if raw, err := runCmd("ethtool", "--show-eee", spec.name); err == nil {
-			l := strings.ToLower(raw)
-			if strings.Contains(l, "enabled") {
-				info.EEE = true
-			}
-		}
-		if raw, err := runCmd("ethtool", "-a", spec.name); err == nil {
-			for _, line := range strings.Split(raw, "\n") {
-				t := strings.ToLower(strings.TrimSpace(line))
-				if strings.HasPrefix(t, "rx:") || strings.HasPrefix(t, "tx:") {
-					if strings.Contains(t, "on") {
-						info.Pause = true
-					}
-				}
-			}
-		}
+		state := phy.Read(runCmd, spec.name)
+		info.AutoNeg, info.AutoKnown = state.Auto, state.AutoKnown
+		info.EEE, info.EEEKnown = state.EEE, state.EEEKnown
+		info.PauseRX, info.PauseTX, info.PauseKnown = state.RX, state.TX, state.PauseKnown
+		info.Pause = state.RX || state.TX
 		out = append(out, info)
 	}
 	return out
