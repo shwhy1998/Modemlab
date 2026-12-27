@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -120,14 +121,20 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("/api/v1/overview", s.handleOverview)
 	mux.HandleFunc("/api/v1/pon", s.handlePON)
+	mux.HandleFunc("/api/v1/pon/status", s.handlePONStatus)
+	mux.HandleFunc("/api/v1/pon/action", s.handlePONAction)
 	mux.HandleFunc("/api/v1/bridge", s.handleBridge)
+	mux.HandleFunc("/api/v1/ports/phy", s.handlePortPHY)
 	mux.HandleFunc("/api/v1/apply/confirm", s.handleConfirm)
 	mux.HandleFunc("/api/v1/apply/rollback", s.handleRollback)
 	mux.HandleFunc("/api/v1/system/diag", s.handleDiag)
 	mux.HandleFunc("/api/v1/system/diag/frames", s.handleDiag)
 	mux.HandleFunc("/api/v1/system/diag/iptv", s.handleDiag)
+	mux.HandleFunc("/api/v1/system/ppu-selftest", s.handlePPUSelftest)
 	mux.HandleFunc("/api/v1/system/ntp", s.handleNTP)
 	mux.HandleFunc("/api/v1/system/ssh", s.handleSSH)
+	mux.HandleFunc("/api/v1/system/acl", s.handleAccessACL)
+	mux.HandleFunc("/api/v1/system/hardware", s.handleHardware)
 	mux.HandleFunc("/api/v1/system/export", s.handleExport)
 	mux.HandleFunc("/api/v1/system/import", s.handleImport)
 	mux.HandleFunc("/api/v1/system/reboot", s.handleReboot)
@@ -176,6 +183,9 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 func (s *Server) withHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -247,6 +257,52 @@ func (s *Server) handlePON(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "不支持的请求方法")
 	}
+}
+
+func (s *Server) handlePONStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.col.CollectPONDetail())
+}
+
+func (s *Server) handlePONAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
+		return
+	}
+	if s.readOnly {
+		writeErr(w, http.StatusForbidden, "当前为只读模式，禁止执行光口控制操作")
+		return
+	}
+	if rb := s.rb.Status(); rb != nil && rb.Pending {
+		writeErr(w, http.StatusConflict, "当前存在未确认的配置变更，请先确认或回滚后再执行光口操作")
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	action := strings.TrimSpace(req.Action)
+	switch action {
+	case "register", "calibrate", "reinit":
+	default:
+		writeErr(w, http.StatusBadRequest, "不支持的光口操作")
+		return
+	}
+	msg, err := s.store.RunPONAction(action)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"action":  action,
+		"message": msg,
+	})
 }
 
 func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
@@ -674,6 +730,8 @@ func (s *Server) handleSSH(w http.ResponseWriter, r *http.Request) {
 			PasswordAuth     bool             `json:"password_auth"`
 			RootPasswordAuth bool             `json:"root_password_auth"`
 			Interface        string           `json:"interface"`
+			IdleTimeout      int              `json:"idle_timeout"`
+			GatewayPorts     bool             `json:"gateway_ports"`
 			AuthorizedKeys   []string         `json:"authorized_keys"`
 		}
 		if !decodeJSON(w, r, &req) {
@@ -689,6 +747,8 @@ func (s *Server) handleSSH(w http.ResponseWriter, r *http.Request) {
 				PasswordAuth:     req.PasswordAuth,
 				RootPasswordAuth: req.RootPasswordAuth,
 				Interface:        req.Interface,
+				IdleTimeout:      req.IdleTimeout,
+				GatewayPorts:     req.GatewayPorts,
 				AuthorizedKeys:   req.AuthorizedKeys,
 			}
 		}

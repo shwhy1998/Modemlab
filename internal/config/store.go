@@ -38,6 +38,9 @@ type Store struct {
 	mockBridge model.BridgePageConfig
 	mockNTP    model.NTPConfig
 	mockSSH    model.SSHConfig
+	mockPHY    map[string]model.PortPHYConfig
+	mockACL    model.AccessACLConfig
+	mockHW     model.HardwareConfig
 }
 
 func NewStore(mock bool) *Store {
@@ -49,12 +52,19 @@ func NewStore(mock bool) *Store {
 		authKeysPath:       "/etc/dropbear/authorized_keys",
 		sysupgradeConfPath: "/etc/sysupgrade.conf",
 		mockPON: model.PONConfig{
-			Mode:         "10gepon_asym",
-			OperatorID:   "CTC",
-			OAMOperator:  "ctc",
-			LOID:         "0000000000",
-			SerialNumber: "AABBCCDDEEFF",
-			PONMAC:       "00:11:22:33:44:55",
+			Mode:            "10gepon_asym",
+			OperatorID:      "CTC",
+			OAMOperator:     "ctc",
+			LOID:            "0000000000",
+			SerialNumber:    "AABBCCDDEEFF",
+			PONMAC:          "00:11:22:33:44:55",
+			EPONAuthMode:    "auto",
+			CTCOUI:          "111111",
+			VendorID:        "ZTEG",
+			EquipmentID:     "ZXHN F7005TV3",
+			HardwareVersion: "V1.1",
+			DDMRxOffset:     "0",
+			DDMTxOffset:     "0",
 		},
 		mockBridge: model.BridgePageConfig{
 			Bridges: []model.BridgeRule{
@@ -100,7 +110,20 @@ func NewStore(mock bool) *Store {
 			PasswordAuth:     true,
 			RootPasswordAuth: true,
 			Interface:        "lan",
+			IdleTimeout:      0,
+			GatewayPorts:     false,
 			AuthorizedKeys:   []string{},
+		},
+		mockPHY: map[string]model.PortPHYConfig{},
+		mockACL: model.AccessACLConfig{
+			Enabled:      false,
+			AllowedCIDRs: []string{"192.168.1.0/24"},
+			ProtectWeb:   true,
+			ProtectSSH:   true,
+		},
+		mockHW: model.HardwareConfig{
+			Governor:     "schedutil",
+			LEDNightMode: false,
 		},
 	}
 }
@@ -112,14 +135,27 @@ func (s *Store) GetPON() model.PONConfig {
 		return s.mockPON
 	}
 	return model.PONConfig{
-		Mode:         uciGet("pon.main.mode", "10gepon_asym"),
-		OperatorID:   uciGet("pon.main.operator_id", "CTC"),
-		OAMOperator:  uciGet("pon.main.oam_operator", "ctc"),
-		LOID:         uciGet("pon.main.loid", ""),
-		LOIDPassword: uciGet("pon.main.loid_password", ""),
-		SerialNumber: uciGet("pon.main.serial_number", ""),
-		PLOAMPass:    uciGet("pon.main.ploam_password", ""),
-		PONMAC:       readRealPONMAC(),
+		Mode:             uciGet("pon.main.mode", "10gepon_asym"),
+		OperatorID:       uciGet("pon.main.operator_id", "CTC"),
+		OAMOperator:      uciGet("pon.main.oam_operator", "ctc"),
+		LOID:             uciGet("pon.main.loid", ""),
+		LOIDPassword:     uciGet("pon.main.loid_password", ""),
+		SerialNumber:     uciGet("pon.main.serial_number", ""),
+		PLOAMPass:        uciGet("pon.main.ploam_password", ""),
+		PONMAC:           readRealPONMAC(),
+		EPONAuthMode:     uciGet("pon.main.epon_auth_mode", ""),
+		CTCOUI:           uciGet("pon.main.ctc_oui", ""),
+		ONUModel:         uciGet("pon.main.onu_model", ""),
+		VendorID:         uciGet("pon.main.vendor_id", ""),
+		EquipmentID:      uciGet("pon.main.equipment_id", ""),
+		HardwareVersion:  uciGet("pon.main.hardware_version", ""),
+		SoftwareVersionA: uciGet("pon.main.software_version_a", ""),
+		SoftwareVersionB: uciGet("pon.main.software_version_b", ""),
+		DDMRxOffset:      uciGet("pon.main.ddm_rx_offset", ""),
+		DDMTxOffset:      uciGet("pon.main.ddm_tx_offset", ""),
+		OMCCVersion:      uciGet("pon.main.omcc_version", ""),
+		EnhSecMode:       uciGet("pon.main.enh_sec_mode", ""),
+		McastGEM:         uciGet("pon.main.mcast_gem", ""),
 	}
 }
 
@@ -236,6 +272,7 @@ func (s *Store) readRealBridge() model.BridgePageConfig {
 		IPAddr:     uciGet("network.lan.ipaddr", "192.168.1.1"),
 		Netmask:    uciGet("network.lan.netmask", "255.255.255.0"),
 		Gateway:    uciGet("network.lan.gateway", ""),
+		DNS:        uciGet("network.lan.dns", ""),
 	}
 	out, err := runUCI("show", "network")
 	if err != nil {
@@ -264,6 +301,8 @@ func parseRealBridgeUCI(out string, eponUntagged, gponUntagged bool, mgmt model.
 		devType      string
 		ports        []string
 		igmpSnooping bool
+		mtu          int
+		macAddr      string
 	}
 	devs := make(map[string]*rawDev)
 	var order []string
@@ -330,6 +369,12 @@ func parseRealBridgeUCI(out string, eponUntagged, gponUntagged bool, mgmt model.
 			}
 		case "igmp_snooping":
 			d.igmpSnooping = rhs == "1"
+		case "mtu":
+			if v, err := strconv.Atoi(rhs); err == nil && v >= 576 && v <= 9000 {
+				d.mtu = v
+			}
+		case "macaddr":
+			d.macAddr = rhs
 		}
 	}
 
@@ -344,6 +389,8 @@ func parseRealBridgeUCI(out string, eponUntagged, gponUntagged bool, mgmt model.
 			PONMode:      "untagged",
 			LANMode:      "untagged",
 			IGMPSnooping: d.igmpSnooping,
+			MTU:          d.mtu,
+			MACAddr:      d.macAddr,
 		}
 		var ponVLANs []int
 		hasUntaggedPON := false
@@ -425,18 +472,58 @@ func isValidIPv4Netmask(s string) bool {
 	return bits == 32 && ones >= 1 && ones <= 32
 }
 
+var (
+	validHex6Re    = regexp.MustCompile(`^[0-9A-Fa-f]{6}$`)
+	validVendorRe  = regexp.MustCompile(`^[A-Za-z0-9]{4}$`)
+	validEquipRe   = regexp.MustCompile(`^[A-Za-z0-9._ -]{1,20}$`)
+	validVerRe     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,14}$`)
+	validOnuModRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,4}$`)
+	validDdmOffRe  = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$`)
+	validEponAuth  = map[string]bool{"": true, "auto": true, "loid": true, "mac": true}
+	validOmccVer   = map[string]bool{"": true, "0x86": true, "0xa0": true, "0xb0": true, "0xb4": true, "0xc0": true}
+	validEnhSec    = map[string]bool{"": true, "auto": true, "itu-hmac-sha256": true, "itu": true, "zte": true}
+	validMcastGEM  = map[string]bool{"": true, "auto": true, "on": true, "off": true}
+)
+
+func validateDDMOffset(name, val string) error {
+	if val == "" {
+		return nil
+	}
+	if !validDdmOffRe.MatchString(val) {
+		return fmt.Errorf("%s 格式非法，请输入 -20 到 +20 之间的数值（最多两位小数）", name)
+	}
+	f, err := strconv.ParseFloat(val, 64)
+	if err != nil || f < -20 || f > 20 {
+		return fmt.Errorf("%s 超出范围（允许 -20 ~ +20 dB）", name)
+	}
+	return nil
+}
+
 func (s *Store) PlanPON(cfg model.PONConfig) ([]string, error) {
 	if !validPONModes[cfg.Mode] {
 		return nil, fmt.Errorf("不支持的 PON 制式：%q（F7005TV3 仅支持 10gepon_asym / xgpon / epon / gpon）", cfg.Mode)
 	}
 	for name, val := range map[string]string{
-		"operator_id":    cfg.OperatorID,
-		"oam_operator":   cfg.OAMOperator,
-		"loid":           cfg.LOID,
-		"loid_password":  cfg.LOIDPassword,
-		"serial_number":  cfg.SerialNumber,
-		"ploam_password": cfg.PLOAMPass,
-		"pon_mac":        cfg.PONMAC,
+		"operator_id":        cfg.OperatorID,
+		"oam_operator":       cfg.OAMOperator,
+		"loid":               cfg.LOID,
+		"loid_password":      cfg.LOIDPassword,
+		"serial_number":      cfg.SerialNumber,
+		"ploam_password":     cfg.PLOAMPass,
+		"pon_mac":            cfg.PONMAC,
+		"epon_auth_mode":     cfg.EPONAuthMode,
+		"ctc_oui":            cfg.CTCOUI,
+		"onu_model":          cfg.ONUModel,
+		"vendor_id":          cfg.VendorID,
+		"equipment_id":       cfg.EquipmentID,
+		"hardware_version":   cfg.HardwareVersion,
+		"software_version_a": cfg.SoftwareVersionA,
+		"software_version_b": cfg.SoftwareVersionB,
+		"ddm_rx_offset":      cfg.DDMRxOffset,
+		"ddm_tx_offset":      cfg.DDMTxOffset,
+		"omcc_version":       cfg.OMCCVersion,
+		"enh_sec_mode":       cfg.EnhSecMode,
+		"mcast_gem":          cfg.McastGEM,
 	} {
 		if hasUnsafeChars(val) {
 			return nil, fmt.Errorf("字段 %s 包含非法单引号或控制字符", name)
@@ -448,24 +535,81 @@ func (s *Store) PlanPON(cfg model.PONConfig) ([]string, error) {
 			return nil, fmt.Errorf("PON MAC 地址格式非法：%q", cfg.PONMAC)
 		}
 	}
+	if !validEponAuth[cfg.EPONAuthMode] {
+		return nil, fmt.Errorf("不支持的 EPON 认证模式：%q", cfg.EPONAuthMode)
+	}
+	if cfg.CTCOUI != "" && !validHex6Re.MatchString(cfg.CTCOUI) {
+		return nil, fmt.Errorf("CTC OUI 须为 6 位十六进制字符（如 111111）：%q", cfg.CTCOUI)
+	}
+	if cfg.ONUModel != "" && !validOnuModRe.MatchString(cfg.ONUModel) {
+		return nil, fmt.Errorf("EPON 短型号长度须为 1~4 位安全字符：%q", cfg.ONUModel)
+	}
+	if cfg.VendorID != "" && !validVendorRe.MatchString(cfg.VendorID) {
+		return nil, fmt.Errorf("Vendor ID 须为 4 位字母或数字：%q", cfg.VendorID)
+	}
+	if cfg.EquipmentID != "" && !validEquipRe.MatchString(cfg.EquipmentID) {
+		return nil, fmt.Errorf("设备型号须为 1~20 位 ASCII 字符：%q", cfg.EquipmentID)
+	}
+	for name, val := range map[string]string{
+		"hardware_version":   cfg.HardwareVersion,
+		"software_version_a": cfg.SoftwareVersionA,
+		"software_version_b": cfg.SoftwareVersionB,
+	} {
+		if val != "" && !validVerRe.MatchString(val) {
+			return nil, fmt.Errorf("字段 %s 须为 1~14 位字母数字或 . _ -：%q", name, val)
+		}
+	}
+	if err := validateDDMOffset("接收光功率偏移", cfg.DDMRxOffset); err != nil {
+		return nil, err
+	}
+	if err := validateDDMOffset("发射光功率偏移", cfg.DDMTxOffset); err != nil {
+		return nil, err
+	}
+	if !validOmccVer[cfg.OMCCVersion] {
+		return nil, fmt.Errorf("不支持的 OMCC 版本：%q", cfg.OMCCVersion)
+	}
+	if !validEnhSec[cfg.EnhSecMode] {
+		return nil, fmt.Errorf("不支持的增强安全模式：%q", cfg.EnhSecMode)
+	}
+	if !validMcastGEM[cfg.McastGEM] {
+		return nil, fmt.Errorf("不支持的组播 GEM 策略：%q", cfg.McastGEM)
+	}
 
+	isGPON := cfg.Mode == "gpon" || cfg.Mode == "xgpon"
 	steps := []string{
 		fmt.Sprintf("uci set pon.main.mode='%s'", cfg.Mode),
 		fmt.Sprintf("uci set pon.main.operator_id='%s'", cfg.OperatorID),
 		fmt.Sprintf("uci set pon.main.oam_operator='%s'", cfg.OAMOperator),
 	}
-	if cfg.LOID != "" {
-		steps = append(steps, fmt.Sprintf("uci set pon.main.loid='%s'", cfg.LOID))
+	appendOpt := func(key, val string) {
+		if val != "" {
+			steps = append(steps, fmt.Sprintf("uci set pon.main.%s='%s'", key, val))
+		}
 	}
+	appendOpt("loid", cfg.LOID)
 	if cfg.LOIDPassword != "" {
 		steps = append(steps, "uci set pon.main.loid_password='***'")
 	}
-	if cfg.SerialNumber != "" {
-		steps = append(steps, fmt.Sprintf("uci set pon.main.serial_number='%s'", cfg.SerialNumber))
-	}
-	if cfg.PLOAMPass != "" && (cfg.Mode == "gpon" || cfg.Mode == "xgpon") {
+	appendOpt("serial_number", cfg.SerialNumber)
+	if cfg.PLOAMPass != "" && isGPON {
 		steps = append(steps, "uci set pon.main.ploam_password='***'")
 	}
+	if !isGPON {
+		appendOpt("epon_auth_mode", cfg.EPONAuthMode)
+		appendOpt("ctc_oui", cfg.CTCOUI)
+		appendOpt("onu_model", cfg.ONUModel)
+	} else {
+		appendOpt("omcc_version", cfg.OMCCVersion)
+		appendOpt("enh_sec_mode", cfg.EnhSecMode)
+		appendOpt("mcast_gem", cfg.McastGEM)
+	}
+	appendOpt("vendor_id", cfg.VendorID)
+	appendOpt("equipment_id", cfg.EquipmentID)
+	appendOpt("hardware_version", cfg.HardwareVersion)
+	appendOpt("software_version_a", cfg.SoftwareVersionA)
+	appendOpt("software_version_b", cfg.SoftwareVersionB)
+	appendOpt("ddm_rx_offset", cfg.DDMRxOffset)
+	appendOpt("ddm_tx_offset", cfg.DDMTxOffset)
 	if cfg.PONMAC != "" {
 		ponSec := "pon_dev"
 		if !s.mock {
@@ -497,6 +641,16 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 	if cfg.Management.Gateway != "" && !isValidIPv4(cfg.Management.Gateway) {
 		return nil, fmt.Errorf("管理网关 IP 格式非法：%q", cfg.Management.Gateway)
 	}
+	if dns := strings.TrimSpace(cfg.Management.DNS); dns != "" {
+		if hasUnsafeChars(dns) {
+			return nil, fmt.Errorf("管理 DNS 包含非法字符：%q", cfg.Management.DNS)
+		}
+		for _, tok := range strings.Fields(dns) {
+			if !isValidIPv4(tok) {
+				return nil, fmt.Errorf("管理 DNS 格式非法：%q", tok)
+			}
+		}
+	}
 
 	var steps []string
 	seenBridges := make(map[string]bool, len(cfg.Bridges))
@@ -510,6 +664,18 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 			return nil, fmt.Errorf("网桥名称重复：%q", b.Name)
 		}
 		seenBridges[b.Name] = true
+		if b.MTU != 0 && (b.MTU < 576 || b.MTU > 9000) {
+			return nil, fmt.Errorf("网桥 %s 的 MTU 必须在 576..9000 范围内", b.Name)
+		}
+		if mac := strings.TrimSpace(b.MACAddr); mac != "" {
+			if hasUnsafeChars(mac) {
+				return nil, fmt.Errorf("网桥 %s 的 MAC 地址包含非法字符：%q", b.Name, b.MACAddr)
+			}
+			hw, err := net.ParseMAC(mac)
+			if err != nil || len(hw) != 6 {
+				return nil, fmt.Errorf("网桥 %s 的 MAC 地址格式非法：%q", b.Name, b.MACAddr)
+			}
+		}
 
 		if len(b.LANPorts) == 0 {
 			return nil, fmt.Errorf("网桥 %s 至少选择一个 LAN 口", b.Name)
@@ -748,6 +914,8 @@ func (s *Store) SaveMockSSH(cfg model.SSHConfig) {
 		PasswordAuth:     cfg.PasswordAuth,
 		RootPasswordAuth: cfg.RootPasswordAuth,
 		Interface:        cfg.Interface,
+		IdleTimeout:      cfg.IdleTimeout,
+		GatewayPorts:     cfg.GatewayPorts,
 		AuthorizedKeys:   keys,
 	}
 }
@@ -828,8 +996,18 @@ func ParseDropbearUCI(raw string) (string, model.SSHConfig) {
 	if v, ok := vals["RootPasswordAuth"]; ok {
 		cfg.RootPasswordAuth = parseBoolOff(v)
 	}
-	if v, ok := vals["Interface"]; ok && v != "" {
-		cfg.Interface = v
+	if v, ok := vals["Interface"]; ok && strings.TrimSpace(v) != "" {
+		cfg.Interface = strings.TrimSpace(v)
+	} else {
+		cfg.Interface = "all"
+	}
+	if v, ok := vals["IdleTimeout"]; ok {
+		if t, err := strconv.Atoi(v); err == nil && t >= 0 && t <= 86400 {
+			cfg.IdleTimeout = t
+		}
+	}
+	if v, ok := vals["GatewayPorts"]; ok {
+		cfg.GatewayPorts = parseBoolOff(v)
 	}
 	return targetSec, cfg
 }
@@ -963,6 +1141,13 @@ func (s *Store) PlanSSH(cfg model.SSHConfig) ([]string, error) {
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return nil, fmt.Errorf("SSH 监听端口必须在 1..65535 范围内")
 	}
+	if cfg.IdleTimeout < 0 || cfg.IdleTimeout > 86400 {
+		return nil, fmt.Errorf("SSH 空闲超时必须在 0..86400 秒范围内")
+	}
+	iface := strings.TrimSpace(cfg.Interface)
+	if iface != "" && iface != "lan" && iface != "all" {
+		return nil, fmt.Errorf("SSH 监听接口仅支持 lan 或 all：%q", iface)
+	}
 	cleanedKeys, err := cleanAndValidateSSHKeys(cfg.AuthorizedKeys)
 	if err != nil {
 		return nil, err
@@ -983,15 +1168,29 @@ func (s *Store) PlanSSH(cfg model.SSHConfig) ([]string, error) {
 	if cfg.RootPasswordAuth {
 		rootPwAuthVal = "on"
 	}
-	return []string{
+	gwVal := "off"
+	if cfg.GatewayPorts {
+		gwVal = "on"
+	}
+	steps := []string{
 		fmt.Sprintf("uci set dropbear.%s.enable='%s'", sec, enableVal),
 		fmt.Sprintf("uci set dropbear.%s.Port='%d'", sec, cfg.Port),
 		fmt.Sprintf("uci set dropbear.%s.PasswordAuth='%s'", sec, pwAuthVal),
 		fmt.Sprintf("uci set dropbear.%s.RootPasswordAuth='%s'", sec, rootPwAuthVal),
+		fmt.Sprintf("uci set dropbear.%s.IdleTimeout='%d'", sec, cfg.IdleTimeout),
+		fmt.Sprintf("uci set dropbear.%s.GatewayPorts='%s'", sec, gwVal),
+	}
+	if iface == "lan" {
+		steps = append(steps, fmt.Sprintf("uci set dropbear.%s.Interface='%s'", sec, iface))
+	} else {
+		steps = append(steps, fmt.Sprintf("uci delete dropbear.%s.Interface", sec))
+	}
+	steps = append(steps,
 		"uci commit dropbear",
 		fmt.Sprintf("原子写入 %s（共 %d 条公钥，权限 0600）", s.getAuthKeysPath(), len(cleanedKeys)),
 		"/etc/init.d/dropbear restart",
-	}, nil
+	)
+	return steps, nil
 }
 
 func (s *Store) ExportBundle(ppu model.PPUStatus) model.ConfigBundle {

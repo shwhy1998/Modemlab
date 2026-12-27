@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -67,12 +69,30 @@ func TestDiagEndpointsAndAssets(t *testing.T) {
 		}
 	}
 
-	// Static assets embedded
-	for _, path := range []string{"/", "/app.js", "/style.css", "/onu.js", "/onu.css"} {
+	// Resolve hashed asset URLs from the embedded Vite entry point.
+	getAsset := func(path string) string {
+		t.Helper()
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("expected 200 non-empty %s with no-store, got status=%d len=%d cache=%q", path, rec.Code, rec.Body.Len(), rec.Header().Get("Cache-Control"))
+		}
+		return rec.Body.String()
+	}
+	index := getAsset("/")
+	required := map[string]bool{".js": false, ".css": false, "/mark.svg": false}
+	for _, match := range regexp.MustCompile(`(?:href|src)="(/[^"]+)"`).FindAllStringSubmatch(index, -1) {
+		path := match[1]
+		getAsset(path)
+		for suffix := range required {
+			if strings.HasSuffix(path, suffix) {
+				required[suffix] = true
+			}
+		}
+	}
+	for suffix, found := range required {
+		if !found {
+			t.Errorf("missing embedded asset reference ending in %q", suffix)
 		}
 	}
 }

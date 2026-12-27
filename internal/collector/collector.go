@@ -22,6 +22,8 @@ import (
 type netSample struct {
 	rxBytes uint64
 	txBytes uint64
+	rxMbps  float64
+	txMbps  float64
 	at      time.Time
 }
 
@@ -443,9 +445,14 @@ func (c *Collector) collectPorts() []model.PortStatus {
 				if txBytes >= prev.txBytes {
 					txMbps = float64(txBytes-prev.txBytes) * 8 / dt / 1e6
 				}
+				c.prevNet[name] = netSample{rxBytes: rxBytes, txBytes: txBytes, rxMbps: rxMbps, txMbps: txMbps, at: now}
+			} else {
+				rxMbps = prev.rxMbps
+				txMbps = prev.txMbps
 			}
+		} else {
+			c.prevNet[name] = netSample{rxBytes: rxBytes, txBytes: txBytes, at: now}
 		}
-		c.prevNet[name] = netSample{rxBytes: rxBytes, txBytes: txBytes, at: now}
 
 		ports = append(ports, model.PortStatus{
 			Name:      name,

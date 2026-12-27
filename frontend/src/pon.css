@@ -1,0 +1,558 @@
+/* Edge-to-edge UniFi Settings 2-pane layout inside .ml-page */
+.ml-page:has(.pon-shell) {
+  padding: 0;
+  gap: 0;
+}
+.ml-page:has(.pon-shell) > h1 {
+  display: none;
+}
+
+.pon-shell {
+  display: grid;
+  grid-template-columns: clamp(260px, 20vw, 288px) minmax(0, 1fr);
+  min-height: calc(100dvh - 48px);
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Left Secondary Sidebar (Aligns flush with 48px header & 56px icon rail) ── */
+.pon-sidebar {
+  position: sticky;
+  top: 48px;
+  height: calc(100dvh - 48px);
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--rail) 55%, var(--paper));
+  padding: 20px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.pon-side-head {
+  padding: 0 10px 14px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pon-side-head h1 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0;
+  color: var(--ink);
+}
+.pon-side-status {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pon-side-ok,
+.pon-side-warn {
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pon-side-ok {
+  color: var(--green);
+}
+.pon-side-warn {
+  color: var(--warn);
+}
+.pon-side-ok::before,
+.pon-side-warn::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.pon-side-llid {
+  font-size: 11.5px;
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--muted);
+}
+
+.pon-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pon-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  text-align: left;
+  transition:
+    background-color 110ms ease-out,
+    color 110ms ease-out;
+}
+.pon-nav-item svg {
+  flex: none;
+  stroke-width: 1.7;
+}
+.pon-nav-item:hover {
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+  color: var(--ink);
+}
+.pon-nav-item[aria-current="page"] {
+  background: var(--soft);
+  color: var(--blue);
+  font-weight: 500;
+}
+.pon-nav-dot {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+  flex: none;
+}
+.pon-nav-meta {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 11px;
+  font-family: ui-monospace, Consolas, monospace;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 65%, transparent);
+  color: var(--muted);
+}
+.pon-nav-item[aria-current="page"] .pon-nav-meta {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--blue);
+}
+
+.pon-side-ops {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pon-ops-label {
+  padding: 0 11px 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.pon-op-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: left;
+  transition:
+    background-color 110ms ease-out,
+    color 110ms ease-out;
+}
+.pon-op-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+  color: var(--ink);
+}
+.pon-op-btn.danger:hover:not(:disabled) {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 8%, var(--paper));
+}
+.pon-op-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── Right Balanced Content Area ── */
+.pon-main {
+  min-width: 0;
+  padding: 28px clamp(28px, 4.5vw, 56px) 44px;
+  background: var(--paper);
+}
+.pon-content {
+  max-width: 820px;
+  margin-inline: auto;
+  min-width: 0;
+}
+.pon-content-wide {
+  max-width: 980px;
+}
+.pon-title {
+  padding-bottom: 16px;
+}
+.pon-title h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0 0 4px;
+  color: var(--ink);
+}
+.pon-title small {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* ── Registration Progress Strip ── */
+.pon-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--rail);
+}
+.pon-steps li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  min-width: 0;
+}
+.pon-steps li:not(:last-child)::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+  margin-left: 4px;
+}
+.pon-steps li.passed:not(:last-child)::after {
+  background: color-mix(in srgb, var(--green) 36%, var(--line));
+}
+.pon-steps li > span {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.pon-steps li.passed > span {
+  background: color-mix(in srgb, var(--green) 11%, var(--paper));
+  border-color: color-mix(in srgb, var(--green) 34%, transparent);
+  color: var(--green);
+}
+.pon-steps li b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pon-steps li.passed b {
+  color: var(--ink);
+}
+.pon-steps li small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ── Settings Groups & Aligned Rows ── */
+.pon-group {
+  padding: 20px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pon-group + .pon-group {
+  border-top: 1px solid var(--line);
+}
+.pon-group h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--ink);
+}
+.pon-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pon-group-head small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pon-field-row,
+.pon-shell .field label {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+.pon-row-top {
+  align-items: start;
+}
+.pon-row-top .pon-label {
+  padding-top: 6px;
+}
+.pon-label,
+.pon-shell .field label {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink);
+}
+.pon-label small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.pon-field-row [data-slot="tabs"] {
+  justify-self: start;
+}
+
+.pon-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.pon-modes button {
+  min-width: 0;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 9px 11px;
+  background: var(--paper);
+  transition:
+    border-color 110ms ease-out,
+    background-color 110ms ease-out,
+    transform 90ms ease-out;
+}
+.pon-modes button:hover {
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
+  background: var(--rail);
+}
+.pon-modes button:active {
+  transform: scale(0.98);
+}
+.pon-modes button b {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.pon-modes button small {
+  font-size: 11px;
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--muted);
+}
+.pon-modes button[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--soft);
+}
+.pon-modes button[aria-pressed="true"] b,
+.pon-modes button[aria-pressed="true"] small {
+  color: var(--blue);
+}
+
+.pon-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pon-shell .field input {
+  height: 36px;
+  border-radius: 6px;
+  font-size: 13px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: none;
+}
+.pon-shell .field input:not([type="password"]) {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12.5px;
+}
+.pon-shell .field button {
+  height: 36px;
+  right: 0;
+  bottom: 0;
+}
+
+/* ── Sticky Draft Bar ── */
+.pon-dirty {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  backdrop-filter: blur(8px);
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 18px -14px rgba(15, 23, 42, 0.16);
+}
+.pon-dirty > small {
+  margin-right: auto;
+  color: var(--muted);
+}
+
+/* ── Read-Only Hardware & Flows ── */
+.pon-ok {
+  color: var(--green);
+}
+.pon-warn {
+  color: var(--warn);
+}
+.pon-kv-block dl {
+  margin: 0;
+}
+.pon-kv-block dl > div {
+  padding-block: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.pon-kv-block dl > div:last-child {
+  border-bottom: 0;
+}
+.pon-kv-block dt {
+  color: var(--muted);
+}
+.pon-kv-block dd {
+  margin: 0;
+  color: var(--ink);
+}
+.pon-copy-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pon-copy-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.pon-copy-btn:hover {
+  background: var(--rail);
+  color: var(--ink);
+}
+.pon-copy-btn.copied {
+  color: var(--green);
+}
+
+.pon-table {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.pon-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.pon-table :is(th, td) {
+  font-size: 12px;
+  padding: 10px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.pon-table th {
+  font-weight: 500;
+  color: var(--muted);
+}
+.pon-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.pon-table td.mono {
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+/* ── Responsive ── */
+@media (max-width: 960px) {
+  .pon-shell {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .pon-sidebar {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 16px 20px;
+    gap: 12px;
+  }
+  .pon-side-head {
+    padding: 0 0 10px;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .pon-side-status {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+  }
+  .pon-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .pon-nav-item {
+    width: auto;
+    white-space: nowrap;
+  }
+  .pon-side-ops {
+    margin-top: 0;
+    padding-top: 10px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .pon-ops-label {
+    padding: 0 8px 0 0;
+  }
+  .pon-op-btn {
+    width: auto;
+    padding: 6px 10px;
+  }
+  .pon-main {
+    padding: 20px;
+  }
+  .pon-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pon-steps li::after {
+    display: none;
+  }
+  .pon-modes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .pon-field-row,
+  .pon-shell .field label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .pon-shell .field input {
+    font-size: 16px;
+  }
+}

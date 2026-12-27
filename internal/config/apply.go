@@ -145,6 +145,19 @@ func (s *Store) ApplySSH(cfg model.SSHConfig) error {
 		{fmt.Sprintf("dropbear.%s.PasswordAuth", sec), pwAuthVal},
 		{fmt.Sprintf("dropbear.%s.RootPasswordAuth", sec), rootPwAuthVal},
 	}
+	if iface := strings.TrimSpace(cfg.Interface); iface == "lan" {
+		sets = append(sets, [2]string{fmt.Sprintf("dropbear.%s.Interface", sec), iface})
+	} else {
+		_, _ = s.execCmd("uci", "delete", fmt.Sprintf("dropbear.%s.Interface", sec))
+	}
+	if cfg.IdleTimeout >= 0 && cfg.IdleTimeout <= 86400 {
+		sets = append(sets, [2]string{fmt.Sprintf("dropbear.%s.IdleTimeout", sec), fmt.Sprintf("%d", cfg.IdleTimeout)})
+	}
+	gwVal := "off"
+	if cfg.GatewayPorts {
+		gwVal = "on"
+	}
+	sets = append(sets, [2]string{fmt.Sprintf("dropbear.%s.GatewayPorts", sec), gwVal})
 	for _, kv := range sets {
 		if err := s.runStep("uci", "set", fmt.Sprintf("%s=%s", kv[0], kv[1])); err != nil {
 			return err
@@ -221,8 +234,40 @@ func (s *Store) ApplyPON(cfg model.PONConfig) error {
 			return err
 		}
 	}
-	if cfg.PLOAMPass != "" && (cfg.Mode == "gpon" || cfg.Mode == "xgpon") {
+	isGPON := cfg.Mode == "gpon" || cfg.Mode == "xgpon"
+	if cfg.PLOAMPass != "" && isGPON {
 		if err := s.runStep("uci", "set", fmt.Sprintf("pon.main.ploam_password=%s", cfg.PLOAMPass)); err != nil {
+			return err
+		}
+	}
+
+	optSets := [][2]string{
+		{"vendor_id", cfg.VendorID},
+		{"equipment_id", cfg.EquipmentID},
+		{"hardware_version", cfg.HardwareVersion},
+		{"software_version_a", cfg.SoftwareVersionA},
+		{"software_version_b", cfg.SoftwareVersionB},
+		{"ddm_rx_offset", cfg.DDMRxOffset},
+		{"ddm_tx_offset", cfg.DDMTxOffset},
+	}
+	if !isGPON {
+		optSets = append(optSets,
+			[2]string{"epon_auth_mode", cfg.EPONAuthMode},
+			[2]string{"ctc_oui", cfg.CTCOUI},
+			[2]string{"onu_model", cfg.ONUModel},
+		)
+	} else {
+		optSets = append(optSets,
+			[2]string{"omcc_version", cfg.OMCCVersion},
+			[2]string{"enh_sec_mode", cfg.EnhSecMode},
+			[2]string{"mcast_gem", cfg.McastGEM},
+		)
+	}
+	for _, kv := range optSets {
+		if kv[1] == "" {
+			continue
+		}
+		if err := s.runStep("uci", "set", fmt.Sprintf("pon.main.%s=%s", kv[0], kv[1])); err != nil {
 			return err
 		}
 	}
@@ -254,6 +299,26 @@ func (s *Store) ApplyPON(cfg model.PONConfig) error {
 		return err
 	}
 	return s.runStep("/etc/init.d/zte-pond", "restart")
+}
+
+// RunPONAction executes a whitelisted zte-pon-mgr maintenance action.
+func (s *Store) RunPONAction(action string) (string, error) {
+	labels := map[string]string{
+		"register":  "已触发 ONU 重新注册",
+		"calibrate": "已完成 BOSA 光模块重新校准",
+		"reinit":    "已重新初始化光口 SerDes 与驱动",
+	}
+	msg, ok := labels[action]
+	if !ok {
+		return "", fmt.Errorf("不支持的光口操作：%q", action)
+	}
+	if s.mock {
+		return msg + "（Mock 模拟）", nil
+	}
+	if err := s.runStep("/usr/sbin/zte-pon-mgr", action); err != nil {
+		return "", err
+	}
+	return msg, nil
 }
 
 // ApplyBridge writes bridge devices, interface sections, management interface, npu_pon sysfs parameters,
@@ -312,6 +377,20 @@ func (s *Store) ApplyBridgeDeferred(cfg model.BridgePageConfig, deferReload bool
 		}
 		if err := s.runStep("uci", "set", fmt.Sprintf("network.%s.igmp_snooping=%s", sec, igmpVal)); err != nil {
 			return nil, err
+		}
+		if b.MTU >= 576 && b.MTU <= 9000 {
+			if err := s.runStep("uci", "set", fmt.Sprintf("network.%s.mtu=%d", sec, b.MTU)); err != nil {
+				return nil, err
+			}
+		} else {
+			_, _ = s.execCmd("uci", "delete", fmt.Sprintf("network.%s.mtu", sec))
+		}
+		if mac := strings.TrimSpace(b.MACAddr); mac != "" {
+			if err := s.runStep("uci", "set", fmt.Sprintf("network.%s.macaddr=%s", sec, mac)); err != nil {
+				return nil, err
+			}
+		} else {
+			_, _ = s.execCmd("uci", "delete", fmt.Sprintf("network.%s.macaddr", sec))
 		}
 
 		// Ensure non-management bridges have a proto='none' interface section so netifd brings them up.
@@ -375,6 +454,13 @@ func (s *Store) ApplyBridgeDeferred(cfg model.BridgePageConfig, deferReload bool
 		}
 	} else {
 		_, _ = s.execCmd("uci", "delete", "network.lan.gateway")
+	}
+	if dns := strings.TrimSpace(cfg.Management.DNS); dns != "" {
+		if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.dns=%s", dns)); err != nil {
+			return nil, err
+		}
+	} else {
+		_, _ = s.execCmd("uci", "delete", "network.lan.dns")
 	}
 
 	// Write npu_pon sysfs parameters

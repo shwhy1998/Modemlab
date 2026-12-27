@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.3.0 (2026-12-27)
+
+### 新增
+
+- 基于 React + TypeScript + Tailwind CSS + shadcn/ui 全面重构 Web 控制台，采用 UniFi Console 风格布局（图标窄轨、常驻设备栏、动态二层转发拓扑、实时流量趋势与端口详情抽屉，支持浅色/深色主题与 `Ctrl+K` 全局检索）。
+- **诊断与日志**页拆分为 7 个全宽分页（光链路趋势 / ONU 协议 / 控制报文抓包 / PPU 硬件转发 / 网口与链路 / IPTV 组播 / 系统日志），统一收口 PPU 硬件自检入口并重构自检结果卡片排版。
+- 新增光口详情（`zte-ponctl status-json`）、端口 PHY 协商/EEE/流控管理、硬件指示灯与 CPU 调频策略、管理口 IPv4 白名单 ACL 及在线 PPU 硬件自检（`zwrt-ppu-selftest`）接口与页面。
+- 支持复合 Hash 子页签路由（`#page/subtab`），刷新浏览器不再跳回默认首页或首个子页签。
+
+### 安全与加固
+
+- 校验并收敛管理口端口与 ACL IPv4 CIDR 输入，拦截 nftables 规则注入并在首次写入前自动初始化 `/etc/config/modemlab`。
+- 全站 HTTP 响应补充 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy: same-origin` 安全头；会话 Cookie 依据请求协议自动设置 `Secure` 标志。
+- 补齐桥接 MTU（`576..9000`）、6 字节 MAC 地址与管理口 DNS 的前后端联动校验；区分固件/热更新上传超限（413）与格式错误（400）并确保 multipart 流正确关闭。
+
+### 修复
+
+- 修复 `zwrt-ppu-selftest --all --json` 在 ZWRT 25.12 真机下的解析适配，以及将 PPU 微码地址 `ovf_pc` 误判为硬件槽位满或溢出的前端误报。
+- 修复网络活动曲线因短采样间隔或后台切页造成的断点与归零尖刺，修复抽屉打开时双滚动条问题，同步更新浏览器页签图标为新版五柱波形 Mark。
+- 修复 Dropbear SSH `Interface` 读写对齐与 `idle_timeout` / `gateway_ports` 持久化；将 `modemlab` 正常启动日志改写至 `stdout`，避免 `procd` 误标为 `daemon.err`。
+
 ## v0.2.1 (2026-12-26)
 
 ### 修改

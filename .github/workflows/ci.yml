@@ -29,10 +29,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '>=22.13.0 <23'
 
-      - name: Check JS syntax
-        run: node --check web/app.js
+      - name: Type-check and build console
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
 
       - name: Validate firmware overlay scripts
         run: |

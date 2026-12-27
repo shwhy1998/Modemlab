@@ -338,6 +338,12 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func writeLoginLimit(w http.ResponseWriter, remaining time.Duration, message string) {
+	seconds := int(1 + (remaining-1)/time.Second)
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	writeErr(w, http.StatusTooManyRequests, fmt.Sprintf(message, seconds))
+}
+
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
@@ -359,11 +365,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := clientIP(r)
 	if rem := s.auth.checkLoginLocked(ip); rem > 0 {
-		secs := int(rem.Seconds())
-		if secs < 1 {
-			secs = 1
-		}
-		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("登录失败次数过多，请在 %d 秒后重试", secs))
+		writeLoginLimit(w, rem, "登录失败次数过多，请在 %d 秒后重试")
 		return
 	}
 	if req.Username == "" {
@@ -371,11 +373,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.auth.verifyCredentials(req.Username, req.Password) {
 		if lock := s.auth.recordLoginFailure(ip); lock > 0 {
-			secs := int(lock.Seconds())
-			if secs < 1 {
-				secs = 1
-			}
-			writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("连续登录失败次数过多，已锁定 %d 秒", secs))
+			writeLoginLimit(w, lock, "连续登录失败次数过多，已锁定 %d 秒")
 			return
 		}
 		writeErr(w, http.StatusUnauthorized, "用户名或密码错误")
@@ -388,6 +386,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   int(s.auth.ttl.Seconds()),
 	})
@@ -411,6 +410,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   -1,
 	})
