@@ -136,6 +136,11 @@ type Controls = {
 }
 export const Context = createContext<Controls | null>(null)
 export const useDevice = () => useContext(Context)!
+const resourceCache = new Map<string, unknown>()
+if (typeof window !== "undefined") {
+  window.addEventListener("expired", () => resourceCache.clear())
+}
+
 export function Resource<T>({
   path,
   children,
@@ -143,31 +148,55 @@ export function Resource<T>({
   path: string
   children: (v: T) => ReactNode
 }) {
-  const [data, set] = useState<T>(),
+  const { pending } = useDevice()
+  const [data, set] = useState<T | undefined>(() =>
+    resourceCache.get(path) as T | undefined,
+  ),
     [error, fail] = useState(""),
-    [retry, again] = useState(0)
+    [retry, again] = useState(0),
+    [showWait, setShowWait] = useState(false)
   useEffect(() => {
     const c = new AbortController()
+    const cached = resourceCache.get(path) as T | undefined
+    if (cached !== undefined) set(cached)
     fail("")
+    setShowWait(false)
+    const timer =
+      cached === undefined
+        ? window.setTimeout(() => setShowWait(true), 140)
+        : 0
     api<T>(path, undefined, c.signal)
-      .then(set)
-      .catch((e) => {
-        if (!c.signal.aborted) fail(errorText(e))
+      .then((next) => {
+        resourceCache.set(path, next)
+        set(next)
       })
-    return () => c.abort()
-  }, [path, retry])
-  return data ? (
-    children(data)
-  ) : (
-    <section>
-      {error ? (
+      .catch((e) => {
+        if (!c.signal.aborted && cached === undefined) fail(errorText(e))
+      })
+      .finally(() => {
+        if (timer) window.clearTimeout(timer)
+      })
+    return () => {
+      c.abort()
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [path, retry, pending])
+  if (data) return children(data)
+  if (error) {
+    return (
+      <div className="ml-pane-content">
         <Button variant="outline" onClick={() => again(retry + 1)}>
           {error} · 重试
         </Button>
-      ) : (
-        "正在读取设备配置…"
-      )}
-    </section>
+      </div>
+    )
+  }
+  return showWait ? (
+    <div className="ml-pane-content">
+      <p className="text-[var(--muted)] py-4">正在读取设备配置…</p>
+    </div>
+  ) : (
+    <div className="ml-pane-content" aria-busy="true" />
   )
 }
 export function Modal({

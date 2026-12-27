@@ -41,6 +41,18 @@ func TestONUStatusWhitelist(t *testing.T) {
 	}
 }
 
+func TestONUStatusStringFlagsAndCounters(t *testing.T) {
+	r := parseONUStatus(`{
+		"driver":{"mode":"10gepon","initialized":"1","tx_enabled":"1","rx_los":"0","ds_synced":"1","service_ready":"1","omci_rx_cnt":"62059","fifo_recoveries":"0"},
+		"pond":{"oam_discovery_complete":true,"parse_errors":0}}`)
+	if r.Driver["tx_enabled"] != true || r.Driver["rx_los"] != false || r.Driver["service_ready"] != true || r.Driver["initialized"] != true || r.Driver["ds_synced"] != true {
+		t.Fatalf("string flags not parsed: %+v", r.Driver)
+	}
+	if r.Driver["omci_rx_cnt"] != uint64(62059) || r.Driver["fifo_recoveries"] != uint64(0) {
+		t.Fatalf("string counters not parsed: %+v", r.Driver)
+	}
+}
+
 func TestONUUnavailableNotZero(t *testing.T) {
 	for _, raw := range []string{"", "null", "{}", `{"driver":{"mode":"epon"}}`,
 		`{"driver":{"mode":"SECRET","epon":{"fec_ok_blocks":-1,"fec_uncorr_blks":1.25,"registered":{"key":"SECRET"},"assigned_llid":"SECRET"}},"pond":{"oam_ctc_version":"SECRET","authentication_meaning":"SECRET"}}`} {

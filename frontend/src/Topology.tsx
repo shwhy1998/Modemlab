@@ -81,66 +81,93 @@ function Jack() {
   return (
     <svg viewBox="0 0 80 80" aria-hidden="true">
       <defs>
-        <linearGradient id={uid + "tpBoot"} x2="0" y2="1">
-          <stop stopColor="#99caff" />
-          <stop offset=".32" stopColor="#539ff4" />
-          <stop offset=".8" stopColor="#2f7cde" />
-          <stop offset="1" stopColor="#2564ba" />
+        <linearGradient id={uid + "tpCable"} x1="0" y1="0" x2="0" y2="1">
+          <stop stopColor="#6eb4ff" />
+          <stop offset=".45" stopColor="#2f82eb" />
+          <stop offset="1" stopColor="#1b59b5" />
         </linearGradient>
-        <linearGradient id={uid + "tpPlug"} x2=".6" y2="1">
-          <stop stopColor="#fff" />
-          <stop offset=".5" stopColor="#dae7f6" />
-          <stop offset="1" stopColor="#b1c5df" />
+        <linearGradient id={uid + "tpBoot"} x1="0" y1="0" x2="0" y2="1">
+          <stop stopColor="#85c0ff" />
+          <stop offset=".35" stopColor="#3c8ef2" />
+          <stop offset=".85" stopColor="#246bd1" />
+          <stop offset="1" stopColor="#194f9e" />
+        </linearGradient>
+        <linearGradient id={uid + "tpShell"} x1="0" y1="0" x2="0" y2="1">
+          <stop stopColor="#f8fbff" />
+          <stop offset=".42" stopColor="#dce7f5" />
+          <stop offset=".82" stopColor="#b9cbe0" />
+          <stop offset="1" stopColor="#93aac6" />
+        </linearGradient>
+        <linearGradient id={uid + "tpGold"} x1="0" y1="0" x2="1" y2="0">
+          <stop stopColor="#f3c96b" />
+          <stop offset=".55" stopColor="#dfa43a" />
+          <stop offset="1" stopColor="#b87c1e" />
         </linearGradient>
       </defs>
-      <g transform="rotate(28 40 40)" strokeLinejoin="round">
+      <g transform="rotate(-27 40 40)" strokeLinejoin="round">
         <rect
-          x="49"
-          y="35"
-          width="30"
-          height="11"
-          rx="5"
+          x="56"
+          y="36.5"
+          width="22"
+          height="9"
+          rx="4.5"
+          fill={"url(#" + uid + "tpCable)"}
+        />
+        <path
+          d="M42 30H54Q58 30 61 35L66 36.5V45.5L61 47Q58 52 54 52H42Z"
           fill={"url(#" + uid + "tpBoot)"}
         />
         <path
-          d="M33 25H49Q53 25 58 31L65 33V48L58 50Q53 55 49 55H33Z"
-          fill={"url(#" + uid + "tpBoot)"}
+          d="M47 33V49M51 33.5V48.5M55 34.5V47.5"
+          stroke="#1952a6"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          opacity=".75"
         />
         <path
-          d="M54 31V49M58 33V48M62 34V47"
-          stroke="#286cbe"
-          strokeWidth="2"
+          d="M17 29L27 22.5H40.5Q43 22.5 43.5 24.5L42 26.5H28.5L22 30Z"
+          fill="#eaf2fb"
+          stroke="#9ab1cb"
+          strokeWidth="1"
         />
-        <path d="M6 29L14 22H43L35 29Z" fill="white" stroke="#afc5dc" />
-        <path d="M35 29L43 22V50L35 57Z" fill="#91aed0" />
         <rect
-          x="6"
+          x="10"
           y="29"
-          width="29"
-          height="28"
-          rx="2"
-          fill={"url(#" + uid + "tpPlug)"}
-          stroke="#9cb4ce"
+          width="33"
+          height="24"
+          rx="2.5"
+          fill={"url(#" + uid + "tpShell)"}
+          stroke="#8ea6c2"
+          strokeWidth="1.1"
         />
-        <path d="M17 33H31V52H17" fill="#9fb6cd" />
-        <path
-          d="M18 35H30M18 41H30M18 47H30"
-          stroke="#f5fbff"
-          strokeWidth="2"
-        />
-        <path d="M18 38H30" stroke="#de9c55" strokeWidth="2" />
-        <path d="M18 44H30" stroke="#45b79a" strokeWidth="2" />
-        <path d="M18 50H30" stroke="#6fa0e6" strokeWidth="2" />
-        <path
-          d="M7 33H16M7 36H16M7 39H16M7 42H16M7 45H16M7 48H16M7 51H16M7 54H16"
-          stroke="#d89e45"
-          strokeWidth="1.7"
+        <path d="M12 31.2H41" stroke="#ffffff" strokeWidth="1.4" opacity=".85" />
+        <path d="M12 50.8H41" stroke="#7d96b4" strokeWidth="1.2" opacity=".55" />
+        <rect
+          x="22"
+          y="33.5"
+          width="17"
+          height="15"
+          rx="1.5"
+          fill="#9ab2cc"
+          opacity=".45"
         />
         <path
-          d="M16 26L24 21L41 17L46 18L43 22L24 26Z"
-          fill={"url(#" + uid + "tpPlug)"}
-          stroke="#9cb4ce"
+          d="M24 36.5H37M24 39.5H37M24 42.5H37M24 45.5H37"
+          stroke="#5c7fa6"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+          opacity=".75"
         />
+        <g fill={"url(#" + uid + "tpGold)"}>
+          <rect x="10.8" y="32" width="9" height="1.6" rx=".6" />
+          <rect x="10.8" y="34.6" width="9" height="1.6" rx=".6" />
+          <rect x="10.8" y="37.2" width="9" height="1.6" rx=".6" />
+          <rect x="10.8" y="39.8" width="9" height="1.6" rx=".6" />
+          <rect x="10.8" y="42.4" width="9" height="1.6" rx=".6" />
+          <rect x="10.8" y="45" width="9" height="1.6" rx=".6" />
+          <rect x="10.8" y="47.6" width="9" height="1.6" rx=".6" />
+        </g>
+        <path d="M10.5 30.5V51.5" stroke="#c8d8ea" strokeWidth="1" />
       </g>
     </svg>
   )
