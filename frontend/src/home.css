@@ -471,10 +471,7 @@
 }
 @media (min-width: 681px) and (max-height: 810px) {
   .topo {
-    height: clamp(225px, 32vh, 270px);
-  }
-  .home-traffic {
-    height: clamp(185px, 26vh, 230px);
+    height: clamp(250px, 35vh, 283px);
   }
 }
 @container topoCard (max-width:690px) {
@@ -513,7 +510,7 @@
   }
 }
 .home-ports {
-  padding: 0 24px 8px;
+  padding: 0 24px 12px;
   border-top: 1px solid var(--line);
   min-width: 0;
 }
@@ -521,7 +518,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 38px;
+  min-height: 46px;
 }
 @media (min-width: 681px) and (min-height: 600px) {
   .ml-home {
@@ -554,7 +551,7 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding-bottom: 4px;
+    padding-bottom: 0;
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
     overscroll-behavior: contain;
@@ -598,7 +595,7 @@
 .home-ports td {
   padding: 0 8px;
   white-space: nowrap;
-  height: clamp(28px, 3.6vh, 36px);
+  height: clamp(32px, 4vh, 40px);
   font-weight: 400;
   line-height: 16px;
   vertical-align: middle;
@@ -606,7 +603,7 @@
   text-overflow: ellipsis;
 }
 .home-ports th {
-  height: 28px;
+  height: 30px;
   color: var(--muted);
   background: var(--rail);
 }
