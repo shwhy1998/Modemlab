@@ -42,26 +42,6 @@
   --dots: #364251;
   --primary: #0a7bff;
 }
-html {
-  overflow-y: scroll;
-  scrollbar-gutter: stable;
-}
-html:has(
-  [data-slot="dialog-content"].br-drawer,
-  [data-slot="dialog-content"].ml-drawer,
-  .home-inspector
-) {
-  overflow-y: hidden;
-  scrollbar-gutter: auto;
-}
-html:has(.ml-drawer, .br-drawer, .home-inspector) body[data-scroll-locked] {
-  /* Keep the page width stable without reserving space beside fixed drawers. */
-  scrollbar-gutter: stable;
-}
-html body[data-scroll-locked] {
-  margin-right: 0 !important;
-  padding-right: 0 !important;
-}
 body {
   margin: 0;
   background: var(--paper);
