@@ -236,7 +236,7 @@ func (s *Store) ApplyPON(cfg model.PONConfig) error {
 	}
 	isGPON := cfg.Mode == "gpon" || cfg.Mode == "xgpon"
 	if cfg.PLOAMPass != "" && isGPON {
-		if err := s.runStep("uci", "set", fmt.Sprintf("pon.main.ploam_password=%s", cfg.PLOAMPass)); err != nil {
+		if err := s.runStep("uci", "set", fmt.Sprintf("pon.main.registration_id=%s", cfg.PLOAMPass)); err != nil {
 			return err
 		}
 	}

@@ -101,14 +101,17 @@ func TestPlanPONValidation(t *testing.T) {
 		t.Fatalf("expected valid GPON config, got error: %v", err)
 	}
 	joined := strings.Join(steps, "\n")
-	if !strings.Contains(joined, "uci set pon.main.ploam_password='***'") {
-		t.Fatalf("expected masked pon.main.ploam_password step, got:\n%s", joined)
+	if !strings.Contains(joined, "uci set pon.main.registration_id='***'") {
+		t.Fatalf("expected masked pon.main.registration_id step, got:\n%s", joined)
+	}
+	if strings.Contains(joined, "ploam_password") {
+		t.Fatalf("must not emit unsupported pon.main.ploam_password key:\n%s", joined)
 	}
 	if !strings.Contains(joined, "uci set network.pon_dev.macaddr='00:11:22:33:44:55'") || !strings.Contains(joined, "uci commit pon") || !strings.Contains(joined, "/etc/init.d/zte-pond restart") {
 		t.Fatalf("expected pon.main / network macaddr / zte-pond steps, got:\n%s", joined)
 	}
 	if strings.Contains(joined, "zte-pon.@pon") || strings.Contains(joined, "secret1234") {
-		t.Fatalf("must not emit legacy zte-pon path or raw ploam_password:\n%s", joined)
+		t.Fatalf("must not emit legacy zte-pon path or raw registration_id:\n%s", joined)
 	}
 
 	// EPON ignores PLOAM password in steps
@@ -119,8 +122,8 @@ func TestPlanPONValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected valid 10gepon_asym config, got error: %v", err)
 	}
-	if strings.Contains(strings.Join(stepsEPON, "\n"), "ploam_password") {
-		t.Fatalf("EPON mode should not emit ploam_password step")
+	if strings.Contains(strings.Join(stepsEPON, "\n"), "registration_id") || strings.Contains(strings.Join(stepsEPON, "\n"), "ploam_password") {
+		t.Fatalf("EPON mode should not emit registration_id step")
 	}
 
 	invalidCases := []struct {

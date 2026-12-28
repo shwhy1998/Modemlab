@@ -72,7 +72,7 @@ func TestApplyPON(t *testing.T) {
 	for _, want := range []string{
 		"uci set pon.main.mode=gpon",
 		"uci set pon.main.loid=10000001",
-		"uci set pon.main.ploam_password=testploam",
+		"uci set pon.main.registration_id=testploam",
 		"uci set network.pon_dev.macaddr=00:11:22:33:44:66",
 		"uci commit network",
 		"uci commit pon",
@@ -81,6 +81,9 @@ func TestApplyPON(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing expected cmd %q in:\n%s", want, joined)
 		}
+	}
+	if strings.Contains(joined, "ploam_password") {
+		t.Fatalf("must not write unsupported pon.main.ploam_password:\n%s", joined)
 	}
 	if strings.Contains(joined, "loid_password") {
 		t.Fatalf("empty loid_password should not be written:\n%s", joined)

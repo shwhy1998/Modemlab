@@ -192,11 +192,11 @@ func TestPONAndNTPEndpoints(t *testing.T) {
 		t.Fatalf("expected 400 for xgspon, got %d", rec.Code)
 	}
 
-	// Valid GPON with ploam_password returns masked pon.main step and zte-pond restart
+	// Valid GPON with ploam_password returns masked pon.main.registration_id step and zte-pond restart
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/pon", bytes.NewBufferString(`{"dry_run":true,"config":{"mode":"gpon","ploam_password":"mysecret","pon_mac":"00:11:22:33:44:55"}}`)))
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(body, "pon.main.ploam_password='***'") || !strings.Contains(body, "/etc/init.d/zte-pond restart") || strings.Contains(body, "mysecret") {
+	if rec.Code != http.StatusOK || !strings.Contains(body, "pon.main.registration_id='***'") || !strings.Contains(body, "/etc/init.d/zte-pond restart") || strings.Contains(body, "mysecret") {
 		t.Fatalf("unexpected GPON preview response (%d): %s", rec.Code, body)
 	}
 

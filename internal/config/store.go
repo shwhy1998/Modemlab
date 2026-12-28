@@ -136,7 +136,7 @@ func (s *Store) GetPON() model.PONConfig {
 		LOID:             uciGet("pon.main.loid", ""),
 		LOIDPassword:     uciGet("pon.main.loid_password", ""),
 		SerialNumber:     uciGet("pon.main.serial_number", ""),
-		PLOAMPass:        uciGet("pon.main.ploam_password", ""),
+		PLOAMPass:        firstNonEmptyUCI("pon.main.registration_id", "pon.main.regid", "pon.main.ploam_password"),
 		PONMAC:           readRealPONMAC(),
 		EPONAuthMode:     uciGet("pon.main.epon_auth_mode", ""),
 		CTCOUI:           uciGet("pon.main.ctc_oui", ""),
@@ -586,7 +586,7 @@ func (s *Store) PlanPON(cfg model.PONConfig) ([]string, error) {
 	}
 	appendOpt("serial_number", cfg.SerialNumber)
 	if cfg.PLOAMPass != "" && isGPON {
-		steps = append(steps, "uci set pon.main.ploam_password='***'")
+		steps = append(steps, "uci set pon.main.registration_id='***'")
 	}
 	if !isGPON {
 		appendOpt("epon_auth_mode", cfg.EPONAuthMode)
@@ -1198,6 +1198,15 @@ func uciGet(key, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+func firstNonEmptyUCI(keys ...string) string {
+	for _, k := range keys {
+		if v := uciGet(k, ""); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func runUCI(args ...string) (string, error) {

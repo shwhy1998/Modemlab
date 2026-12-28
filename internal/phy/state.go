@@ -62,6 +62,24 @@ func ReadEnergy(run func(string, ...string) (string, error), name string) Energy
 	if raw, err := run("ethtool", "--show-eee", name); err == nil {
 		fields := strings.Fields(field(raw, "EEE status"))
 		if len(fields) == 0 {
+			// ZWRT ethtool omits the "EEE status:" label and emits status directly after "EEE settings for <dev>:".
+			sawHeader := false
+			for _, line := range strings.Split(raw, "\n") {
+				t := strings.TrimSpace(line)
+				if t == "" {
+					continue
+				}
+				if !sawHeader {
+					if strings.HasPrefix(strings.ToLower(t), "eee settings for ") {
+						sawHeader = true
+					}
+					continue
+				}
+				fields = strings.Fields(strings.ToLower(t))
+				break
+			}
+		}
+		if len(fields) == 0 {
 			return s
 		}
 		switch fields[0] {

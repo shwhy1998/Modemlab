@@ -63,8 +63,12 @@ func (s *Store) GetHardwareConfig() model.HardwareConfig {
 	if s.mock {
 		return cfg
 	}
+	gov := uciGet("cpufreq.cpufreq.governor0", "")
+	if gov == "" {
+		gov = uciGet("cpufreq.global.governor", "schedutil")
+	}
 	return model.HardwareConfig{
-		Governor:     uciGet("cpufreq.global.governor", "schedutil"),
+		Governor:     gov,
 		LEDNightMode: uciGet("modemlab.hardware.led_night_mode", "0") == "1",
 	}
 }
@@ -78,12 +82,12 @@ func (s *Store) PlanHardware(cfg model.HardwareConfig) ([]string, error) {
 	var steps []string
 	if gov != "" {
 		steps = append(steps, fmt.Sprintf("echo %s > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor", gov))
-		steps = append(steps, fmt.Sprintf("uci set cpufreq.global.governor='%s' && uci commit cpufreq", gov))
+		steps = append(steps, fmt.Sprintf("uci set cpufreq.cpufreq.governor0='%s' && uci commit cpufreq", gov))
 	}
 	if cfg.LEDNightMode {
 		steps = append(steps, "开启面板熄灯模式（仅跳过名称含 LOS 的灯节点，关闭其余指示灯）")
 	} else {
-		steps = append(steps, "恢复面板指示灯默认触发策略")
+		steps = append(steps, "恢复面板指示灯默认触发策略（并恢复电源/PON 指示灯亮度）")
 	}
 	return steps, nil
 }
@@ -103,7 +107,10 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 	}
 	if gov != "" {
 		_ = os.WriteFile("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", []byte(gov), 0o644)
-		if err := s.runStep("uci", "set", "cpufreq.global.governor="+gov); err != nil {
+		if err := s.runStep("uci", "set", "cpufreq.cpufreq=settings"); err != nil {
+			return err
+		}
+		if err := s.runStep("uci", "set", "cpufreq.cpufreq.governor0="+gov); err != nil {
 			return err
 		}
 		if err := s.runStep("uci", "commit", "cpufreq"); err != nil {
@@ -140,6 +147,42 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 	} else {
 		// 恢复 UCI 预设的 LED 触发策略（如 netdev / default-on）
 		_, _ = s.execCmd("/etc/init.d/led", "restart")
+		// /etc/config/system 未托管 power/pon 灯时，手动恢复其常亮状态
+		restoreUnmanagedLEDs("/sys/class/leds")
 	}
 	return nil
+}
+
+func restoreUnmanagedLEDs(ledsDir string) {
+	entries, err := os.ReadDir(ledsDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		lower := strings.ToLower(name)
+		if strings.Contains(lower, "los") {
+			continue
+		}
+		if !strings.Contains(lower, "power") && !strings.Contains(lower, "pon") {
+			continue
+		}
+		trigBytes, err := os.ReadFile(filepath.Join(ledsDir, name, "trigger"))
+		if err == nil {
+			active := ""
+			for _, tok := range strings.Fields(string(trigBytes)) {
+				if strings.HasPrefix(tok, "[") && strings.HasSuffix(tok, "]") {
+					active = strings.Trim(tok, "[]")
+					break
+				}
+			}
+			if active != "" && active != "none" {
+				continue
+			}
+		}
+		brightBytes, err := os.ReadFile(filepath.Join(ledsDir, name, "brightness"))
+		if err != nil || strings.TrimSpace(string(brightBytes)) == "0" {
+			_ = os.WriteFile(filepath.Join(ledsDir, name, "brightness"), []byte("1"), 0o644)
+		}
+	}
 }
