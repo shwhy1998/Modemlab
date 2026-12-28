@@ -355,6 +355,36 @@ function BackupBlock() {
   )
 }
 
+function IndicatorRow({ led }: { led: HardwareStatus["leds"][number] }) {
+  const { o, offline } = useDevice()
+  const id = led.name.split(":").pop()?.toLowerCase() ?? ""
+  const lan = /^lan[1-4]$/.test(id)
+  const label = lan ? id.toUpperCase()
+    : id === "power" ? "电源"
+    : id === "pon" ? "PON"
+    : led.label || led.name
+  // netdev blinks on traffic, so instantaneous brightness cannot indicate carrier.
+  const active = lan
+    ? offline ? undefined : o.ports?.find((port) => port.name === id)?.up
+    : led.brightness > 0
+  const status = active == null ? "未知"
+    : lan ? (active ? "已连接" : "未连接")
+    : active ? "点亮" : "熄灭"
+
+  return (
+    <tr>
+      <td>{label}</td>
+      <td><code>{led.name}</code></td>
+      <td><code>{led.trigger}</code></td>
+      <td>
+        <span className={active ? "ml-pill-ok" : "ml-pill-muted"}>
+          {status}
+        </span>
+      </td>
+    </tr>
+  )
+}
+
 function HardwarePane({ initial }: { initial: HardwareStatus }) {
   const { saveConfig } = useDevice()
   const [gov, setGov] = useState(initial.cpufreq.governor || "schedutil")
@@ -425,24 +455,7 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
               </thead>
               <tbody>
                 {initial.leds.map((led) => (
-                  <tr key={led.name}>
-                    <td>{led.label}</td>
-                    <td>
-                      <code>{led.name}</code>
-                    </td>
-                    <td>
-                      <code>{led.trigger}</code>
-                    </td>
-                    <td>
-                      <span
-                        className={
-                          led.brightness > 0 ? "ml-pill-ok" : "ml-pill-muted"
-                        }
-                      >
-                        {led.brightness > 0 ? "点亮" : "熄灭"}
-                      </span>
-                    </td>
-                  </tr>
+                  <IndicatorRow key={led.name} led={led} />
                 ))}
               </tbody>
             </table>
