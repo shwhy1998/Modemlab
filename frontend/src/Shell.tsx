@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { api, modes, useDevice, Rows } from "./shared"
+import { api, modes, useDevice, Rows, scrollMainTop } from "./shared"
 import type { BridgePageConfig } from "./types"
 
 export const hasDraft = () =>
@@ -231,11 +231,14 @@ function DevicePanel({
       />
       <Line label="光模块温度" value={temp ? read(p.temp_c, "°C") : "—"} />
       <h3 className="ml-heading">系统资源</h3>
-      <Line label="CPU 负载 · 1 分钟" value={s.load_1?.toFixed(2) ?? "—"} />
-      <Line
-        label="5 / 15 分钟"
-        value={[s.load_5, s.load_15].map((v) => v?.toFixed(2) ?? "—").join(" / ")}
-      />
+      <div className="ml-kv" title="1 / 5 / 15 分钟平均负载">
+        <span>系统负载</span>
+        <span>
+          {[s.load_1, s.load_5, s.load_15]
+            .map((v) => v?.toFixed(2) ?? "—")
+            .join(" / ")}
+        </span>
+      </div>
       <Line
         label="内存使用"
         value={
@@ -507,7 +510,7 @@ export function Shell({
       location.hash = key
       if (parent !== page || ((page === "security" || page === "system") && hasDraft())) return
     }
-    window.scrollTo(0, 0)
+    scrollMainTop()
   }
   const status = offline
     ? "连接中断"

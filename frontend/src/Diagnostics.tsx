@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { api, Choices, errorText, Rows, useSubTab } from "./shared"
+import { api, Choices, errorText, Rows, scrollMainTop, useSubTab } from "./shared"
 import type {
   DiagResponse,
   FrameReport,
@@ -834,7 +834,7 @@ export function Diagnostics() {
               aria-current={tab === key ? "page" : undefined}
               onClick={() => {
                 select(key)
-                window.scrollTo({ top: 0, behavior: "instant" })
+                scrollMainTop()
               }}
             >
               <Icon size={16} />

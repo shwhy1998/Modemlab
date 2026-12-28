@@ -20,8 +20,8 @@
 /* ── Left Secondary Sidebar (Aligns flush with 48px header & 56px icon rail) ── */
 .pon-sidebar {
   position: sticky;
-  top: 48px;
-  height: calc(100dvh - 48px);
+  top: 0;
+  height: 100%;
   border-right: 1px solid var(--line);
   background: color-mix(in srgb, var(--rail) 55%, var(--paper));
   padding: 20px 14px 16px;

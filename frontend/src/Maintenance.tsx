@@ -17,6 +17,7 @@ import {
   Field,
   Resource,
   Toggle,
+  scrollMainTop,
   useDevice,
   useSubTab,
 } from "./shared"
@@ -602,13 +603,13 @@ export function Maintenance() {
         local: true,
         run: async () => {
           setTab(next)
-          window.scrollTo({ top: 0, behavior: "instant" })
+          scrollMainTop()
         },
       })
       return
     }
     setTab(next)
-    window.scrollTo({ top: 0, behavior: "instant" })
+    scrollMainTop()
   }
   const power = (reset: boolean) =>
     confirm({

@@ -28,6 +28,7 @@ import {
   Modal,
   Resource,
   Toggle,
+  scrollMainTop,
   useDevice,
   useSubTab,
 } from "./shared"
@@ -455,7 +456,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
 
   function switchTab(next: BridgeTab) {
     setTab(next)
-    window.scrollTo({ top: 0, behavior: "instant" })
+    scrollMainTop()
   }
 
   useEffect(() => {

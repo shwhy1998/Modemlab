@@ -19,6 +19,7 @@ import {
   modes,
   Resource,
   Rows,
+  scrollMainTop,
   useDevice,
   useSubTab,
 } from "./shared"
@@ -328,7 +329,7 @@ function PonWorkspace({
               aria-current={section === id ? "page" : undefined}
               onClick={() => {
                 setSection(id)
-                window.scrollTo({ top: 0, behavior: "instant" })
+                scrollMainTop()
               }}
             >
               <Icon size={16} />

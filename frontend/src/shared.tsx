@@ -30,6 +30,11 @@ export const modes: Record<string, string> = {
 export const errorText = (e: unknown) =>
   e instanceof Error ? e.message : String(e)
 
+export function scrollMainTop() {
+  document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" })
+  window.scrollTo(0, 0)
+}
+
 export function useSubTab<T extends string>(
   page: string,
   valid: readonly T[],

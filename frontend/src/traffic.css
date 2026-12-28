@@ -57,10 +57,14 @@
 .traffic-range button {
   color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
   line-height: 26px;
   padding: 0 10px;
   border-radius: 6px;
   white-space: nowrap;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
 }
 .traffic-range button:hover {
   background: var(--soft);
@@ -68,7 +72,6 @@
 .traffic-range button[aria-pressed="true"] {
   color: var(--blue);
   background: var(--soft);
-  font-weight: 500;
 }
 .traffic-plot {
   position: relative;
@@ -96,7 +99,11 @@
   font-size: 11px;
 }
 .traffic-grid {
-  border-top: 1px solid var(--line);
+  border-top: 1px dashed color-mix(in srgb, var(--line) 75%, transparent);
+}
+.traffic-grid.baseline {
+  border-top-style: solid;
+  border-top-color: var(--line);
 }
 .traffic-grid span {
   position: absolute;
@@ -116,7 +123,7 @@
   position: absolute;
   inset: 0 auto;
   width: 1px;
-  border-left: 1px dashed var(--muted);
+  border-left: 1px dashed color-mix(in srgb, var(--muted) 70%, transparent);
   pointer-events: none;
 }
 .traffic-pointer div {
@@ -141,6 +148,7 @@
   background: currentColor;
   border: 2px solid var(--paper);
   border-radius: 50%;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent);
 }
 @container home (max-width:680px) {
   .home-traffic {

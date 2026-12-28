@@ -9,7 +9,7 @@ import {
   Settings2,
 } from "lucide-react"
 import { Shell, hasDraft, type Theme } from "./Shell"
-import { Context, api, errorText, type Auth, type Decision, invalidateConfig } from "./shared"
+import { Context, api, errorText, scrollMainTop, type Auth, type Decision, invalidateConfig } from "./shared"
 import type { OverviewResponse, ApplyResponse } from "./types"
 import type { Point } from "./Traffic"
 import { Session, Review, Recovery } from "./Session"
@@ -63,6 +63,39 @@ function point(o: OverviewResponse): Point | null {
   return { time: Date.now(), down, up }
 }
 
+const SAMPLES_KEY = "modemlab_traffic_samples"
+
+function loadSamples(): Point[] {
+  try {
+    const raw = sessionStorage.getItem(SAMPLES_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const cutoff = Date.now() - 900000
+    return parsed.filter(
+      (p): p is Point =>
+        p &&
+        typeof p.time === "number" &&
+        Number.isFinite(p.time) &&
+        p.time > cutoff &&
+        typeof p.down === "number" &&
+        Number.isFinite(p.down) &&
+        typeof p.up === "number" &&
+        Number.isFinite(p.up),
+    )
+  } catch {
+    return []
+  }
+}
+
+function saveSamples(points: Point[]) {
+  try {
+    sessionStorage.setItem(SAMPLES_KEY, JSON.stringify(points))
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
 function Dashboard({
   auth,
   checkAuth,
@@ -76,7 +109,7 @@ function Dashboard({
 }) {
   const [[page, title, , Page], navigate] = useState(activePage)
   const [o, update] = useState<OverviewResponse>()
-  const [samples, append] = useState<Point[]>([])
+  const [samples, append] = useState<Point[]>(loadSamples)
   const [paused, pause] = useState(false)
   const [offline, connection] = useState("")
   const [busy, wait] = useState(false),
@@ -117,7 +150,7 @@ function Dashboard({
             history.replaceState(null, "", targetHash)
             window.dispatchEvent(new Event("ml-route-accepted"))
             navigate(next)
-            window.scrollTo(0, 0)
+            scrollMainTop()
           },
         })
         return
@@ -125,7 +158,7 @@ function Dashboard({
       window.dispatchEvent(new Event("ml-route-accepted"))
       if (next[0] !== page) {
         navigate(next)
-        window.scrollTo(0, 0)
+        scrollMainTop()
       }
     }
     const leave = (event: BeforeUnloadEvent) => {
@@ -178,10 +211,14 @@ function Dashboard({
           } else {
             const sample = { ...next, gap: gap.current }
             gap.current = false
-            append((points) => [
-              ...points.filter((p) => p.time > sample.time - 900000),
-              sample,
-            ])
+            append((points) => {
+              const updated = [
+                ...points.filter((p) => p.time > sample.time - 900000),
+                sample,
+              ]
+              saveSamples(updated)
+              return updated
+            })
           }
         }
       } catch (e) {

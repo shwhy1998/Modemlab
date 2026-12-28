@@ -281,7 +281,9 @@ table :is(th, td) {
   background: var(--bar);
   display: grid;
   place-items: center;
-  min-height: 100dvh;
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
   padding: 16px;
 }
 .ml-login > section {
@@ -325,7 +327,7 @@ table :is(th, td) {
 }
 section.ml-recovery {
   position: sticky;
-  top: 48px;
+  top: 0;
   z-index: 17;
   display: grid;
   gap: 8px;
@@ -381,7 +383,7 @@ section.ml-recovery {
 .ml-pane {
   display: grid;
   grid-template-columns: clamp(260px, 20vw, 288px) minmax(0, 1fr);
-  min-height: calc(100dvh - 48px);
+  min-height: 100%;
   min-width: 0;
   color: var(--ink);
   font-size: 13px;
@@ -389,8 +391,8 @@ section.ml-recovery {
 }
 .ml-pane-side {
   position: sticky;
-  top: 48px;
-  height: calc(100dvh - 48px);
+  top: 0;
+  height: 100%;
   border-right: 1px solid var(--line);
   background: color-mix(in srgb, var(--rail) 55%, var(--paper));
   padding: 20px 14px 16px;
@@ -399,6 +401,7 @@ section.ml-recovery {
   gap: 16px;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
 }
 .ml-pane-head {
   padding: 0 10px 14px;
