@@ -371,3 +371,28 @@ func TestPlanBridgeMultiPortAndConflict(t *testing.T) {
 		t.Fatalf("expected PON inbound conflict error, got: %v", err)
 	}
 }
+
+func TestManagementOnlyWritesLAN(t *testing.T) {
+	cfg := NewStore(true).GetBridge(model.PPUStatus{})
+	st := NewStore(false)
+	var cmds []string
+	st.SetRunner(func(name string, args ...string) (string, error) {
+		cmds = append(cmds, name+" "+strings.Join(args, " "))
+		return "", nil
+	})
+	reload, err := st.ApplyManagementDeferred(cfg)
+	if err != nil || reload == nil {
+		t.Fatalf("management: %v", err)
+	}
+	want := []string{"uci set network.lan.device=br-lan", "uci set network.lan.ipaddr=192.168.1.1", "uci set network.lan.netmask=255.255.255.0", "uci delete network.lan.gateway", "uci commit network"}
+	if strings.Join(cmds, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("unexpected writes: %v", cmds)
+	}
+	if err := reload(); err != nil || len(cmds) != 6 || cmds[5] != "/etc/init.d/network reload" {
+		t.Fatalf("reload %v: %v", err, cmds)
+	}
+	cfg.Management.BridgeName = "br-iptv"
+	if _, err := st.ApplyManagementDeferred(cfg); err == nil || len(cmds) != 6 {
+		t.Fatal("invalid bridge accepted")
+	}
+}

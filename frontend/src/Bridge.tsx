@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   Cpu,
   EthernetPort,
@@ -39,7 +39,7 @@ import type {
 import { lanPorts, validateManagement, validateRoutes } from "./bridgeRules"
 import "./bridge.css"
 
-const bridgeTabs = ["channels", "ports", "offload", "mgmt"] as const
+const bridgeTabs = ["channels", "ports", "offload"] as const
 type BridgeTab = (typeof bridgeTabs)[number]
 
 const kinds: Record<string, string> = {
@@ -393,10 +393,40 @@ function PHYModal({
   )
 }
 
+// Both pages use a full bridge payload. Merge only the edited section into
+// a fresh device read, never the other page's draft or a cached response.
+export function useBridgePreview() {
+  const { plan, notify } = useDevice()
+  const [reading, wait] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+
+  async function preview(title: string, changes: Partial<BridgePageConfig>) {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    wait(true)
+    try {
+      const current = await api<BridgePageConfig>("bridge", undefined,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      if (!controller.signal.aborted)
+        plan("bridge", { config: { ...current, ...changes }, management_only: !!changes.management }, title)
+    } catch (e) {
+      if (!controller.signal.aborted) notify(errorText(e))
+    } finally {
+      request.current = null
+      if (!controller.signal.aborted) wait(false)
+    }
+  }
+  return { preview, reading }
+}
+
 function Channels({ initial }: { initial: BridgePageConfig }) {
-  const { o, plan, busy, pending } = useDevice()
+  const { o, busy, pending } = useDevice()
+  const { preview, reading } = useBridgePreview()
   const [tab, setTab] = useSubTab<BridgeTab>("bridge", bridgeTabs, "channels")
-  const [cfg, set] = useState(initial)
+  const [draft, set] = useState<Partial<Pick<BridgePageConfig, "bridges" | "offload">>>({})
+  const cfg = { ...initial, ...draft }
   const [port, setPort] = useState<string>()
   const [editing, edit] = useState<number>()
   const [removing, remove] = useState<number>()
@@ -430,16 +460,14 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
     return () => controller.abort()
   }, [tab, phyTick])
 
-  const { bridges, management: m, offload } = cfg
+  const { bridges, offload } = cfg
   const { ppu } = o
   const error = validateManagement(cfg) || validateRoutes(bridges)
   const channelsDirty =
     JSON.stringify(bridges) !== JSON.stringify(initial.bridges)
   const offloadDirty =
     JSON.stringify(offload) !== JSON.stringify(initial.offload)
-  const mgmtDirty =
-    JSON.stringify(m) !== JSON.stringify(initial.management)
-  const dirty = channelsDirty || offloadDirty || mgmtDirty
+  const dirty = channelsDirty || offloadDirty
 
   const onlineLan = (o.ports || []).filter(
     (p) => p.role === "lan" && p.up,
@@ -504,18 +532,6 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
             <Cpu size={16} />
             <span>硬件卸载 (PPU)</span>
             {offloadDirty && (
-              <span className="ml-pane-dot" aria-label="有未保存修改" />
-            )}
-          </button>
-          <button
-            type="button"
-            className="ml-pane-item"
-            aria-current={tab === "mgmt" ? "page" : undefined}
-            onClick={() => switchTab("mgmt")}
-          >
-            <Globe size={16} />
-            <span>管理入口</span>
-            {mgmtDirty && (
               <span className="ml-pane-dot" aria-label="有未保存修改" />
             )}
           </button>
@@ -867,7 +883,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                 hint="上海电信等 10G-EPON 无 VLAN 标签 PPPoE 桥接需开启以命中硬件卸载"
                 value={offload.epon_untagged}
                 set={(v) =>
-                  set({ ...cfg, offload: { ...offload, epon_untagged: v } })
+                  set({ ...draft, offload: { ...offload, epon_untagged: v } })
                 }
               />
               <Toggle
@@ -875,7 +891,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                 hint="XG-PON / GPON 无标签业务桥接硬件直通开关"
                 value={offload.gpon_untagged}
                 set={(v) =>
-                  set({ ...cfg, offload: { ...offload, gpon_untagged: v } })
+                  set({ ...draft, offload: { ...offload, gpon_untagged: v } })
                 }
               />
             </section>
@@ -940,74 +956,6 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
           </div>
         )}
 
-        {tab === "mgmt" && (
-          <div className="ml-pane-content ml-pane-form">
-            <header className="ml-pane-title">
-              <div>
-                <h2>管理入口</h2>
-                <small>
-                  固定挂载在 br-lan（DHCP 与 RA 已禁用），修改 IP 后 60
-                  秒内未确认将自动回滚。
-                </small>
-              </div>
-            </header>
-
-            <section className="ml-pane-group first">
-              <h3>静态管理地址</h3>
-              <div className="grid gap-3">
-                <Field
-                  label="管理 IP 地址"
-                  value={m.ip_addr}
-                  onChange={(e) =>
-                    set({
-                      ...cfg,
-                      management: { ...m, ip_addr: e.target.value.trim() },
-                    })
-                  }
-                />
-                <Field
-                  label="子网掩码"
-                  value={m.netmask}
-                  onChange={(e) =>
-                    set({
-                      ...cfg,
-                      management: { ...m, netmask: e.target.value.trim() },
-                    })
-                  }
-                />
-                <Field
-                  label="默认网关（可选）"
-                  placeholder="留空不设网关；指向主路由可支持跨网段访问"
-                  value={m.gateway || ""}
-                  onChange={(e) =>
-                    set({
-                      ...cfg,
-                      management: {
-                        ...m,
-                        gateway: e.target.value.trim() || undefined,
-                      },
-                    })
-                  }
-                />
-                <Field
-                  label="DNS 服务器（可选）"
-                  placeholder="如 192.168.1.2（用于局域网 NTP 域名解析）"
-                  value={m.dns || ""}
-                  onChange={(e) =>
-                    set({
-                      ...cfg,
-                      management: {
-                        ...m,
-                        dns: e.target.value.trim() || undefined,
-                      },
-                    })
-                  }
-                />
-              </div>
-            </section>
-          </div>
-        )}
-
         {dirty && (
           <div
             className={
@@ -1025,9 +973,12 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                 <small>通道转发有未应用的草稿变更</small>
               )}
               <Actions
-                disabled={!!error}
-                reset={() => set(initial)}
-                preview={() => plan("bridge", { config: cfg }, "通道转发")}
+                disabled={!!error || reading}
+                reset={() => set({})}
+                preview={() => preview("通道转发", {
+                  ...(channelsDirty && { bridges }),
+                  ...(offloadDirty && { offload }),
+                })}
               />
             </div>
           </div>
@@ -1040,7 +991,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
           port={port}
           bridges={bridges}
           save={(next) => {
-            set({ ...cfg, bridges: next })
+            set({ ...draft, bridges: next })
             setPort(undefined)
             edit(undefined)
           }}
@@ -1080,7 +1031,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
               variant="destructive"
               onClick={() => {
                 set({
-                  ...cfg,
+                  ...draft,
                   bridges: bridges.filter((_, i) => i !== removing),
                 })
                 remove(undefined)

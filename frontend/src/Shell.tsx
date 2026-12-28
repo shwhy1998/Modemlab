@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from "react"
 import {
-  Network,
   Search,
   Sun,
   Moon,
@@ -307,12 +306,10 @@ const searchTabs: Record<string, readonly [string, string, string][]> = {
     ["channels", "业务通道", "VLAN 宽带 IPTV通道 桥接"],
     ["ports", "物理网口与 PHY", "PHY 物理层 EEE 流控 自动协商 锁速"],
     ["offload", "硬件卸载 (PPU)", "卸载 offload 硬件直通"],
-    ["mgmt", "管理入口", "管理IP 管理地址 MTU 网关 DNS 子网掩码"],
   ],
   security: [
     ["account", "管理员与会话", "密码 root 管理员密码 登录"],
     ["ssh", "SSH 访问", "SSH Dropbear 公钥 密钥 SSH端口"],
-    ["acl", "管理访问控制", "白名单 ACL nftables CIDR 访问白名单"],
   ],
   diag: [
     ["light", "光链路趋势", "光功率 收光 发光 趋势 FEC dBm"],
@@ -324,6 +321,7 @@ const searchTabs: Record<string, readonly [string, string, string][]> = {
     ["logs", "系统日志", "日志 logread logs"],
   ],
   system: [
+    ["mgmt", "管理网络", "管理入口 管理IP 管理地址 网关 子网掩码"],
     ["update", "固件与热更新", "固件 热更新 升级 sysupgrade"],
     ["backup", "时间与备份", "NTP 校时 时间同步 备份 恢复配置 导出"],
     ["hardware", "硬件与电源", "CPU 调频 指示灯 LED 熄灯 闪存 UBI"],
@@ -591,10 +589,6 @@ export function Shell({
           <Menu />
         </button>
         <strong>Modemlab</strong>
-        <button className="ml-cap" onClick={() => go("overview")}>
-          <Network />
-          网络
-        </button>
         <button
           className="ml-find"
           aria-label={titles.search}

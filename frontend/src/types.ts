@@ -175,7 +175,6 @@ export interface ManagementConfig {
   ip_addr: string
   netmask: string
   gateway?: string
-  dns?: string
 }
 export interface OffloadConfig {
   epon_untagged: boolean
@@ -210,9 +209,6 @@ export interface RollbackStatus {
   pending: boolean
   token: string
   scope: string
-  started_at: string
-  deadline_at: string
-  remaining_sec: number
 }
 export interface DiagResponse {
   pon_raw: string
@@ -272,12 +268,6 @@ export interface PPUSelftestResult {
   summary: string
   items: PPUSelftestItem[]
   raw?: string
-}
-export interface AccessACLConfig {
-  enabled: boolean
-  allowed_cidrs: string[]
-  protect_web: boolean
-  protect_ssh: boolean
 }
 export interface CPUFreqStatus {
   governor: string

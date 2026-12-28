@@ -170,9 +170,6 @@ func (s *Store) ApplySSH(cfg model.SSHConfig) error {
 	if err := writeAuthorizedKeysAtomic(s.getAuthKeysPath(), cleanedKeys); err != nil {
 		return err
 	}
-	if err := s.SyncSSHACL(); err != nil {
-		return err
-	}
 	return s.runStep("/etc/init.d/dropbear", "restart")
 }
 
@@ -441,29 +438,8 @@ func (s *Store) ApplyBridgeDeferred(cfg model.BridgePageConfig, deferReload bool
 		}
 	}
 
-	// Management interface
-	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.device=%s", cfg.Management.BridgeName)); err != nil {
+	if err := s.writeManagement(cfg); err != nil {
 		return nil, err
-	}
-	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.ipaddr=%s", cfg.Management.IPAddr)); err != nil {
-		return nil, err
-	}
-	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.netmask=%s", cfg.Management.Netmask)); err != nil {
-		return nil, err
-	}
-	if cfg.Management.Gateway != "" {
-		if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.gateway=%s", cfg.Management.Gateway)); err != nil {
-			return nil, err
-		}
-	} else {
-		_, _ = s.execCmd("uci", "delete", "network.lan.gateway")
-	}
-	if dns := strings.TrimSpace(cfg.Management.DNS); dns != "" {
-		if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.dns=%s", dns)); err != nil {
-			return nil, err
-		}
-	} else {
-		_, _ = s.execCmd("uci", "delete", "network.lan.dns")
 	}
 
 	// Write npu_pon sysfs parameters
@@ -781,4 +757,50 @@ func renderIPTVMcastIsoScript(cfg model.BridgePageConfig) string {
 	}
 	b.WriteString("}\n")
 	return b.String()
+}
+
+func (s *Store) writeManagement(cfg model.BridgePageConfig) error {
+	// Management interface
+	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.device=%s", cfg.Management.BridgeName)); err != nil {
+		return err
+	}
+	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.ipaddr=%s", cfg.Management.IPAddr)); err != nil {
+		return err
+	}
+	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.netmask=%s", cfg.Management.Netmask)); err != nil {
+		return err
+	}
+	if cfg.Management.Gateway != "" {
+		if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.gateway=%s", cfg.Management.Gateway)); err != nil {
+			return err
+		}
+	} else {
+		if out, err := s.execCmd("uci", "delete", "network.lan.gateway"); err != nil && !strings.Contains(out, "Entry not found") {
+			return fmt.Errorf("清除网关失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// ApplyManagementDeferred leaves channel membership, hardware offload and IPTV untouched.
+func (s *Store) ApplyManagementDeferred(cfg model.BridgePageConfig) (func() error, error) {
+	if cfg.Management.BridgeName != "br-lan" {
+		return nil, fmt.Errorf("管理网络必须挂载在 br-lan")
+	}
+	if _, err := s.PlanBridge(cfg); err != nil {
+		return nil, err
+	}
+	if s.mock {
+		s.mu.Lock()
+		s.mockBridge.Management = cfg.Management
+		s.mu.Unlock()
+		return nil, nil
+	}
+	if err := s.writeManagement(cfg); err != nil {
+		return nil, err
+	}
+	if err := s.runStep("uci", "commit", "network"); err != nil {
+		return nil, err
+	}
+	return func() error { return s.runStep("/etc/init.d/network", "reload") }, nil
 }

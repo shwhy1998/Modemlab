@@ -367,17 +367,9 @@ section.ml-recovery {
 .ml-recovery-status h2 {
   font-size: 14px;
 }
-.ml-recovery-status strong {
-  color: var(--warn);
-  font-size: 14px;
-  margin-right: 4px;
-}
 .ml-recovery-row > .flex {
   margin-left: auto;
   flex-wrap: wrap;
-}
-.ml-recovery progress {
-  display: block;
 }
 @media (max-width: 520px) {
   section.ml-recovery {

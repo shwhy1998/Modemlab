@@ -17,8 +17,6 @@ import (
 	"modemlab/internal/model"
 )
 
-const DefaultWindow = 60 * time.Second
-
 // Runner executes a command with explicit argument array (never sh -c).
 type Runner func(name string, args ...string) (string, error)
 
@@ -26,7 +24,6 @@ type Manager struct {
 	mock     bool
 	readOnly bool
 
-	window       time.Duration
 	run          Runner
 	snapBaseDir  string
 	etcConfigDir string
@@ -37,7 +34,6 @@ type Manager struct {
 	mu                     sync.Mutex
 	pending                *pendingState
 	preparing, maintenance bool
-	syncACL                func() error
 }
 
 type fileSnapshot struct {
@@ -54,26 +50,25 @@ type sysfsSnapshot struct {
 }
 
 type pendingState struct {
-	token                       string
-	scope                       string
-	domain                      string
-	startedAt                   time.Time
-	deadlineAt                  time.Time
-	snapDir                     string
-	files                       []fileSnapshot
-	sysfs                       []sysfsSnapshot
-	timer                       *time.Timer
-	onRollback                  func()
-	undo, commit                func() error
-	committing                  bool
-	applying, restoring, failed bool
+	token  string
+	scope  string
+	domain string
+
+	snapDir string
+	files   []fileSnapshot
+	sysfs   []sysfsSnapshot
+
+	onRollback        func()
+	undo              func() error
+	finishing         bool
+	restoring, failed bool
 }
 
 func NewManager(mock, readOnly bool) *Manager {
 	return &Manager{
-		mock:         mock,
-		readOnly:     readOnly,
-		window:       DefaultWindow,
+		mock:     mock,
+		readOnly: readOnly,
+
 		run:          defaultRunner,
 		snapBaseDir:  "/tmp/modemlab-rollback",
 		etcConfigDir: "/etc/config",
@@ -89,15 +84,6 @@ func (m *Manager) SetRunner(r Runner) {
 	defer m.mu.Unlock()
 	if r != nil {
 		m.run = r
-	}
-}
-
-// SetWindow overrides the rollback confirmation timeout (primarily for unit tests).
-func (m *Manager) SetWindow(d time.Duration) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if d > 0 {
-		m.window = d
 	}
 }
 
@@ -140,6 +126,8 @@ func defaultRunner(name string, args ...string) (string, error) {
 func detectDomain(scope string) string {
 	s := strings.ToLower(scope)
 	switch {
+	case scope == "管理网络":
+		return "management"
 	case strings.Contains(s, "导入") || strings.Contains(s, "import") || strings.Contains(s, "完整") || strings.Contains(s, "all"):
 		return "all"
 	case strings.Contains(s, "ssh") || strings.Contains(s, "dropbear"):
@@ -163,27 +151,18 @@ func (m *Manager) statusLocked() *model.RollbackStatus {
 	if m.pending == nil {
 		return nil
 	}
-	phase := "ready"
+	phase := "applying"
 	switch {
 	case m.pending.restoring:
 		phase = "restoring"
 	case m.pending.failed:
 		phase = "failed"
-	case m.pending.applying || m.pending.committing:
-		phase = "applying"
-	}
-	rem := int((time.Until(m.pending.deadlineAt) + time.Second - 1) / time.Second)
-	if rem < 0 || phase != "ready" {
-		rem = 0
 	}
 	return &model.RollbackStatus{
-		Pending:      true,
-		Phase:        phase,
-		Token:        m.pending.token,
-		Scope:        m.pending.scope,
-		StartedAt:    m.pending.startedAt,
-		DeadlineAt:   m.pending.deadlineAt,
-		RemainingSec: rem,
+		Pending: true,
+		Phase:   phase,
+		Token:   m.pending.token,
+		Scope:   m.pending.scope,
 	}
 }
 
@@ -201,23 +180,16 @@ func (m *Manager) ReserveMaintenance() (release func(), err error) {
 	}), nil
 }
 
-// SetACLSync runs after restoring Dropbear configuration, before restarting it.
-func (m *Manager) SetACLSync(syncACL func() error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.syncACL = syncACL
-}
-
 // BeginRuntime reserves the same exclusive slot for scoped, in-memory snapshots.
 // The caller captures the device state before its first write. No unrelated
 // config files or services should be touched when reversing these operations.
-func (m *Manager) BeginRuntime(scope string, undo, commit func() error) (*model.RollbackStatus, error) {
+func (m *Manager) BeginRuntime(scope string, undo func() error) (*model.RollbackStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.readOnly || undo == nil || m.preparing || m.pending != nil || m.maintenance {
 		return nil, errors.New("只读模式或存在未完成的配置变更或维护任务")
 	}
-	m.pending = &pendingState{scope: scope, token: randomToken(), startedAt: time.Now(), applying: true, undo: undo, commit: commit}
+	m.pending = &pendingState{scope: scope, token: randomToken(), undo: undo}
 	return m.statusLocked(), nil
 }
 
@@ -255,13 +227,11 @@ func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.Rollbac
 		return nil, fmt.Errorf("备份配置失败: %w", err)
 	}
 
-	now := time.Now()
 	st := &pendingState{
-		token:      tok,
-		scope:      scope,
-		domain:     detectDomain(scope),
-		startedAt:  now,
-		applying:   true,
+		token:  tok,
+		scope:  scope,
+		domain: detectDomain(scope),
+
 		files:      files,
 		sysfs:      sysfs,
 		onRollback: onRollback,
@@ -270,21 +240,6 @@ func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.Rollbac
 		st.snapDir = snapDir
 	}
 	m.pending = st
-	return m.statusLocked(), nil
-}
-
-// FinishApply starts the full confirmation window only after all writes and reloads succeeded.
-func (m *Manager) FinishApply(token string) (*model.RollbackStatus, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	st := m.pending
-	if st == nil || st.token != token || !st.applying {
-		return nil, errors.New("配置未处于生效阶段")
-	}
-	st.applying = false
-	st.startedAt = time.Now()
-	st.deadlineAt = st.startedAt.Add(m.window)
-	st.timer = time.AfterFunc(m.window, func() { _ = m.Rollback(token) })
 	return m.statusLocked(), nil
 }
 
@@ -349,71 +304,40 @@ func snapshot(dir, cfg, init, keys, sysDir string) (files []fileSnapshot, sysfs 
 	return
 }
 
-func (m *Manager) Confirm(token string) error {
+// FinishApply commits immediately after the last write or deferred reload.
+func (m *Manager) FinishApply(token string) error {
 	m.mu.Lock()
 	st := m.pending
-	if st == nil {
+	if st == nil || token == "" || token != st.token || st.finishing || st.restoring || st.failed {
 		m.mu.Unlock()
-		return fmt.Errorf("当前没有待确认的配置变更")
+		return errors.New("配置未处于生效阶段")
 	}
-	if token == "" || token != st.token {
-		m.mu.Unlock()
-		return fmt.Errorf("确认令牌不匹配")
-	}
-	if st.applying || st.committing {
-		m.mu.Unlock()
-		return errors.New("配置尚未生效，无法确认")
-	}
-	if st.restoring || st.failed || !time.Now().Before(st.deadlineAt) {
-		m.mu.Unlock()
-		return fmt.Errorf("已进入回滚流程，无法确认")
-	}
-	if st.timer != nil {
-		st.timer.Stop()
-	}
-	if st.commit != nil {
-		st.committing = true
-		m.mu.Unlock()
-		err := st.commit()
-		m.mu.Lock()
-		st.committing = false
-		if err != nil {
-			// Transfer ownership directly to recovery. A timer cannot report
-			// whether the rollback succeeded or needs a manual retry.
-			if restoreErr := m.restoreLocked(st); restoreErr != nil {
-				return fmt.Errorf("保存失败: %w；%w", err, restoreErr)
-			}
-			return fmt.Errorf("保存失败，已自动回滚: %w", err)
+	st.finishing = true
+	m.mu.Unlock()
+	var err error
+	if st.snapDir != "" {
+		if cleanupErr := os.RemoveAll(st.snapDir); cleanupErr != nil {
+			err = fmt.Errorf("配置已生效，但清理临时快照失败: %w", cleanupErr)
 		}
 	}
+	m.mu.Lock()
 	m.pending = nil
 	m.mu.Unlock()
-	if st.snapDir != "" {
-		return os.RemoveAll(st.snapDir)
-	}
-	return nil
+	return err
 }
 
-func (m *Manager) Rollback(token string) error   { return m.rollback(token, false) }
-func (m *Manager) AbortApply(token string) error { return m.rollback(token, true) }
-func (m *Manager) rollback(token string, abort bool) error {
+// AbortApply is called only by the writer on a write or reload error.
+func (m *Manager) AbortApply(token string) error { return m.restore(token, false) }
+
+// RetryRestore may only resume a previously failed automatic recovery.
+func (m *Manager) RetryRestore(token string) error { return m.restore(token, true) }
+
+func (m *Manager) restore(token string, retry bool) error {
 	m.mu.Lock()
 	st := m.pending
-	if st == nil {
-		m.mu.Unlock()
-		return errors.New("当前没有待回滚的配置变更")
-	}
-	if token == "" || token != st.token {
-		m.mu.Unlock()
-		return fmt.Errorf("回滚令牌不匹配")
-	}
-	if st.committing || st.applying != abort {
+	if st == nil || token == "" || token != st.token || st.finishing || st.restoring || st.failed != retry {
 		m.mu.Unlock()
 		return errors.New("配置阶段已变化，请刷新后重试")
-	}
-	if st.restoring {
-		m.mu.Unlock()
-		return fmt.Errorf("正在回滚配置")
 	}
 	return m.restoreLocked(st)
 }
@@ -421,12 +345,8 @@ func (m *Manager) rollback(token string, abort bool) error {
 // restoreLocked takes ownership of m.mu and always returns unlocked.
 // Keep the pending slot reserved, but never hold the mutex over callbacks or I/O.
 func (m *Manager) restoreLocked(st *pendingState) error {
-	st.applying = false
 	st.restoring = true
-	if st.timer != nil {
-		st.timer.Stop()
-	}
-	run, syncACL := m.run, m.syncACL
+	run := m.run
 	m.mu.Unlock()
 	if st.onRollback != nil {
 		st.onRollback()
@@ -435,7 +355,7 @@ func (m *Manager) restoreLocked(st *pendingState) error {
 	if st.undo != nil {
 		err = st.undo()
 	} else if !m.mock && !m.readOnly {
-		err = st.restore(run, syncACL)
+		err = st.restore(run)
 		if err == nil {
 			err = os.RemoveAll(st.snapDir)
 		}
@@ -445,7 +365,7 @@ func (m *Manager) restoreLocked(st *pendingState) error {
 	if err != nil {
 		st.restoring = false
 		st.failed = true
-		return fmt.Errorf("回滚未完成，请重试: %w", err)
+		return fmt.Errorf("配置恢复未完成，请重试: %w", err)
 	}
 	m.pending = nil
 	return nil
@@ -459,7 +379,7 @@ func (st *pendingState) affects(key string) bool {
 	case "system":
 		return st.domain == "all" || st.domain == "ntp"
 	case "network":
-		return st.domain == "all" || st.domain == "bridge" || st.domain == "pon"
+		return st.domain == "management" || st.domain == "all" || st.domain == "bridge" || st.domain == "pon"
 	case "pon":
 		return st.domain == "all" || st.domain == "pon"
 	case "iptv-mcast-iso":
@@ -506,7 +426,7 @@ func restoreFile(f fileSnapshot, dir string) error {
 	return os.Rename(tmp.Name(), f.SrcPath)
 }
 
-func (st *pendingState) restore(run Runner, syncACL func() error) error {
+func (st *pendingState) restore(run Runner) error {
 	var errs []error
 	check := func(err error) {
 		if err != nil {
@@ -577,12 +497,6 @@ func (st *pendingState) restore(run Runner, syncACL func() error) error {
 		command("/etc/init.d/sysntpd", "restart")
 	}
 	if st.affects("dropbear") {
-		if syncACL != nil {
-			if err := syncACL(); err != nil {
-				check(fmt.Errorf("同步 SSH 白名单失败: %w", err))
-				return errors.Join(errs...)
-			}
-		}
 		command("/etc/init.d/dropbear", "restart")
 	}
 	return errors.Join(errs...)

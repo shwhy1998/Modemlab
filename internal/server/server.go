@@ -125,15 +125,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/pon/action", s.handlePONAction)
 	mux.HandleFunc("/api/v1/bridge", s.handleBridge)
 	mux.HandleFunc("/api/v1/ports/phy", s.handlePortPHY)
-	mux.HandleFunc("/api/v1/apply/confirm", s.handleConfirm)
-	mux.HandleFunc("/api/v1/apply/rollback", s.handleRollback)
+
+	mux.HandleFunc("/api/v1/apply/retry", s.handleRetryRestore)
 	mux.HandleFunc("/api/v1/system/diag", s.handleDiag)
 	mux.HandleFunc("/api/v1/system/diag/frames", s.handleDiag)
 	mux.HandleFunc("/api/v1/system/diag/iptv", s.handleDiag)
 	mux.HandleFunc("/api/v1/system/ppu-selftest", s.handlePPUSelftest)
 	mux.HandleFunc("/api/v1/system/ntp", s.handleNTP)
 	mux.HandleFunc("/api/v1/system/ssh", s.handleSSH)
-	mux.HandleFunc("/api/v1/system/acl", s.handleAccessACL)
+
 	mux.HandleFunc("/api/v1/system/hardware", s.handleHardware)
 	mux.HandleFunc("/api/v1/system/export", s.handleExport)
 	mux.HandleFunc("/api/v1/system/import", s.handleImport)
@@ -229,7 +229,6 @@ func (s *Server) handlePON(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Strict transactional order: snapshot -> apply -> 60s confirmation or rollback on error.
 		prev := s.store.GetPON()
 		rbStatus, err := s.rb.BeginApplying("光口认证配置", func() {
 			if s.mock {
@@ -250,9 +249,8 @@ func (s *Server) handlePON(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, model.ApplyResponse{
 			Applied:      true,
 			DryRun:       false,
-			Summary:      "光口配置已应用，请在 60 秒内确认连通",
+			Summary:      "光口配置已应用",
 			PlannedSteps: steps,
-			Rollback:     rbStatus,
 		})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "不支持的请求方法")
@@ -277,7 +275,7 @@ func (s *Server) handlePONAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rb := s.rb.Status(); rb != nil && rb.Pending {
-		writeErr(w, http.StatusConflict, "当前存在未确认的配置变更，请先确认或回滚后再执行光口操作")
+		writeErr(w, http.StatusConflict, "配置正在应用或等待恢复，请稍后再执行光口操作")
 		return
 	}
 	var req struct {
@@ -311,19 +309,35 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.store.GetBridge(s.col.CollectPPU()))
 	case http.MethodPost:
 		var req struct {
-			DryRun bool                   `json:"dry_run"`
-			Config model.BridgePageConfig `json:"config"`
+			DryRun         bool                   `json:"dry_run"`
+			Config         model.BridgePageConfig `json:"config"`
+			ManagementOnly bool                   `json:"management_only"`
 		}
 		if !decodeJSON(w, r, &req) {
 			return
+		}
+		scope := "桥接配置"
+		if req.ManagementOnly {
+			scope = "管理网络"
+			m := req.Config.Management
+			req.Config = s.store.GetBridge(s.col.CollectPPU())
+			if m.BridgeName != "br-lan" || req.Config.Management.BridgeName != m.BridgeName {
+				writeErr(w, http.StatusBadRequest, "管理网络必须挂载在 br-lan")
+				return
+			}
+			req.Config.Management = m
 		}
 		steps, err := s.store.PlanBridge(req.Config)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		msg := "已生成桥接与硬件卸载预览（未写入设备）"
+		if req.ManagementOnly {
+			msg = "已生成管理网络预览（未写入设备）"
+			steps = []string{"备份网络配置", "更新 br-lan 管理地址、掩码和网关", "提交配置并重载网络"}
+		}
 		if req.DryRun || s.readOnly {
-			msg := "已生成桥接与硬件卸载预览（未写入设备）"
 			if s.readOnly && !req.DryRun {
 				msg = "当前为只读旁路模式，仅展示变更预览，未改动真机配置"
 			}
@@ -336,9 +350,8 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Strict transactional order: snapshot -> apply -> flush -> reload -> 60s confirmation.
 		prev := s.store.GetBridge(s.col.CollectPPU())
-		rbStatus, err := s.rb.BeginApplying("桥接与管理口配置", func() {
+		rbStatus, err := s.rb.BeginApplying(scope, func() {
 			if s.mock {
 				s.store.SaveMockBridge(prev)
 			}
@@ -347,20 +360,28 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusConflict, err.Error())
 			return
 		}
-		reloadFn, err := s.store.ApplyBridgeDeferred(req.Config, !s.mock)
+		var reloadFn func() error
+		if req.ManagementOnly {
+			reloadFn, err = s.store.ApplyManagementDeferred(req.Config)
+		} else {
+			reloadFn, err = s.store.ApplyBridgeDeferred(req.Config, !s.mock)
+		}
 		if err != nil {
-			s.applyFailed(w, rbStatus.Token, "桥接配置写入失败", err)
+			s.applyFailed(w, rbStatus.Token, scope+"写入失败", err)
 			return
 		}
 		newMgmtIP := ""
 		if req.Config.Management.IPAddr != "" && req.Config.Management.IPAddr != prev.Management.IPAddr {
 			newMgmtIP = req.Config.Management.IPAddr
 		}
-		summary := "桥接配置已提交，生效后请在 60 秒内确认连通"
+		summary := scope + "已提交"
 		if newMgmtIP != "" {
-			summary = fmt.Sprintf("桥接配置已提交，生效后管理 IP 将切换为 %s，请在 60 秒内于新地址确认连通", newMgmtIP)
+			summary = fmt.Sprintf(scope+"已提交，生效后管理 IP 将切换为 %s，请使用新地址登录", newMgmtIP)
 		}
-		if reloadFn == nil {
+		var pending *model.RollbackStatus
+		if reloadFn != nil {
+			pending = rbStatus
+		} else {
 			if !s.finishApply(w, rbStatus) {
 				return
 			}
@@ -370,7 +391,7 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 			DryRun:          false,
 			Summary:         summary,
 			PlannedSteps:    steps,
-			Rollback:        rbStatus,
+			Rollback:        pending,
 			NewManagementIP: newMgmtIP,
 		})
 		if fl, ok := w.(http.Flusher); ok {
@@ -389,19 +410,17 @@ func (s *Server) handleBridge(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) applyFailed(w http.ResponseWriter, token, step string, cause error) {
 	if err := s.rb.AbortApply(token); err != nil {
-		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("%s: %v；自动回滚失败，快照已保留，请重试回滚: %v", step, cause, err))
+		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("%s: %v；自动回滚失败，快照已保留，请重试恢复: %v", step, cause, err))
 		return
 	}
 	writeErr(w, http.StatusInternalServerError, fmt.Sprintf("%s并已自动回滚: %v", step, cause))
 }
 
 func (s *Server) finishApply(w http.ResponseWriter, status *model.RollbackStatus) bool {
-	ready, err := s.rb.FinishApply(status.Token)
-	if err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
+	if err := s.rb.FinishApply(status.Token); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
 		return false
 	}
-	*status = *ready
 	return true
 }
 
@@ -414,12 +433,12 @@ func (s *Server) finishReload(token string, reload func() error) {
 		}
 		return
 	}
-	if _, err := s.rb.FinishApply(token); err != nil {
-		log.Printf("网络重载后无法进入确认阶段: %v", err)
+	if err := s.rb.FinishApply(token); err != nil {
+		log.Printf("网络重载后无法完成配置保存: %v", err)
 	}
 }
 
-func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleRetryRestore(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
 		return
@@ -430,29 +449,11 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := s.rb.Confirm(req.Token); err != nil {
+	if err := s.rb.RetryRestore(req.Token); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "message": "变更已确认"})
-}
-
-func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, http.StatusMethodNotAllowed, "仅支持 POST")
-		return
-	}
-	var req struct {
-		Token string `json:"token"`
-	}
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	if err := s.rb.Rollback(req.Token); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"rolled_back": true, "message": "已回滚到上一个快照"})
+	writeJSON(w, http.StatusOK, map[string]any{"rolled_back": true, "message": "已恢复原配置"})
 }
 
 func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request) {
@@ -615,11 +616,14 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	if bundle.Bridge.Management.IPAddr != "" && bundle.Bridge.Management.IPAddr != prevBridge.Management.IPAddr {
 		newMgmtIP = bundle.Bridge.Management.IPAddr
 	}
-	summary := "配置包已提交，生效后请在 60 秒内确认连通"
+	summary := "配置包已提交"
 	if newMgmtIP != "" {
-		summary = fmt.Sprintf("配置包已提交，生效后管理 IP 将切换为 %s，请在 60 秒内于新地址确认连通", newMgmtIP)
+		summary = fmt.Sprintf("配置包已提交，生效后管理 IP 将切换为 %s，请使用新地址登录", newMgmtIP)
 	}
-	if reloadFn == nil {
+	var pending *model.RollbackStatus
+	if reloadFn != nil {
+		pending = rbStatus
+	} else {
 		if !s.finishApply(w, rbStatus) {
 			return
 		}
@@ -629,7 +633,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		DryRun:          false,
 		Summary:         summary,
 		PlannedSteps:    all,
-		Rollback:        rbStatus,
+		Rollback:        pending,
 		NewManagementIP: newMgmtIP,
 	})
 	if fl, ok := w.(http.Flusher); ok {
@@ -687,7 +691,6 @@ func (s *Server) handleNTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Strict transactional order: snapshot -> apply -> 60s confirmation or rollback on error.
 		prev := s.store.GetNTP()
 		rbStatus, err := s.rb.BeginApplying("NTP 时间同步配置", func() {
 			if s.mock {
@@ -708,9 +711,8 @@ func (s *Server) handleNTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, model.ApplyResponse{
 			Applied:      true,
 			DryRun:       false,
-			Summary:      "NTP 配置已应用，请在 60 秒内确认连通",
+			Summary:      "NTP 配置已应用",
 			PlannedSteps: steps,
-			Rollback:     rbStatus,
 		})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "不支持的请求方法")
@@ -776,7 +778,6 @@ func (s *Server) handleSSH(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Strict transactional order: snapshot -> apply -> 60s confirmation or rollback on error.
 		prev := s.store.GetSSH()
 		rbStatus, err := s.rb.BeginApplying("SSH 访问与公钥配置", func() {
 			if s.mock {
@@ -797,9 +798,8 @@ func (s *Server) handleSSH(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, model.ApplyResponse{
 			Applied:      true,
 			DryRun:       false,
-			Summary:      "SSH 访问配置与公钥已更新并重启 Dropbear，请在 60 秒内确认连通",
+			Summary:      "SSH 访问配置与公钥已更新并重启 Dropbear",
 			PlannedSteps: steps,
-			Rollback:     rbStatus,
 		})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "不支持的请求方法")

@@ -30,6 +30,7 @@ const pages = [
   ["system", "系统维护", Settings2, Maintenance],
 ] as const
 const activePage = () => {
+  if (location.hash === "#bridge/mgmt") history.replaceState(null, "", "#system/mgmt")
   const key = location.hash.slice(1).split("/")[0]
   return pages.find((p) => p[0] === key) || pages[0]
 }
@@ -222,7 +223,7 @@ function Dashboard({
         ...payload,
         dry_run: true,
       })
-      const risk = path === "ports/phy" || path === "system/acl"
+      const risk = path === "ports/phy" || path === "bridge" || path === "system/import"
       confirm({
         title: title + " · 变更预览",
         detail: risk ? preview.summary + "。操作可能中断连接，请先确认有备用管理入口。" : preview.summary,
@@ -249,11 +250,11 @@ function Dashboard({
       })
     })
   }
-  function finish(action: "confirm" | "rollback") {
-    if (!o?.rollback?.pending || o.readonly) return
+  function retryRestore() {
+    if (o?.rollback?.phase !== "failed" || o.readonly) return
     const current = o.rollback.token
     execute(async () => {
-      const res = await api<{ message: string }>("apply/" + action, {
+      const res = await api<{ message: string }>("apply/retry", {
         token: current,
       })
       generation.current++
@@ -315,7 +316,7 @@ function Dashboard({
             status={o.rollback}
             offline={!!offline}
             ip={ip}
-            finish={finish}
+            retry={retryRestore}
             busy={busy || readonly || !!offline}
           />
         )}

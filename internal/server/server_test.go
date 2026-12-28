@@ -49,6 +49,43 @@ func TestOverviewAndStatic(t *testing.T) {
 	}
 }
 
+func TestRemovedManagementEndpoints(t *testing.T) {
+	h := newTestHandler()
+	for _, path := range []string{"apply/confirm", "apply/rollback", "system/acl"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(method, "/api/v1/"+path, nil))
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("%s %s still routed: %d", method, path, rec.Code)
+			}
+		}
+	}
+}
+
+func TestConsecutiveWritesNeedNoConfirmation(t *testing.T) {
+	srv, rb := newTestServer(true, false)
+	h := srv.Handler()
+	for _, tc := range []struct {
+		path, config, expected string
+	}{
+		{"pon", `{"mode":"gpon"}`, `"mode":"gpon"`},
+		{"bridge", `{"bridges":[{"name":"br-lan","pon_mode":"untagged","lan_ports":["lan1"],"lan_mode":"untagged"}],"offload":{"epon_untagged":true},"management":{"bridge_name":"br-lan","ip_addr":"192.168.3.1","netmask":"255.255.255.0"}}`, `"ip_addr":"192.168.3.1"`},
+	} {
+		path := "/api/v1/" + tc.path
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"dry_run":false,"config":`+tc.config+`}`)))
+		var result model.ApplyResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || !result.Applied || result.Rollback != nil || rb.Status() != nil {
+			t.Fatalf("%s not completed on write: %d %s", path, rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.expected) {
+			t.Fatalf("%s did not retain changes: %s", path, rec.Body.String())
+		}
+	}
+}
+
 func TestReadOnlyProtection(t *testing.T) {
 	srv, rb := newTestServer(false, true)
 	h := srv.Handler()
@@ -67,7 +104,7 @@ func TestReadOnlyProtection(t *testing.T) {
 		t.Fatalf("expected readonly=true mock_mode=false, got readonly=%v mock=%v", ov.ReadOnly, ov.MockMode)
 	}
 
-	// Non-dry-run PON write stays preview-only and does not arm rollback
+	// Non-dry-run PON write stays preview-only.
 	ponBody := `{"dry_run":false,"config":{"mode":"10gepon_asym","operator_id":"CTC","oam_operator":"ctc"}}`
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/pon", bytes.NewBufferString(ponBody)))
@@ -77,10 +114,10 @@ func TestReadOnlyProtection(t *testing.T) {
 	var ponRes model.ApplyResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &ponRes)
 	if ponRes.Applied || !ponRes.DryRun || rb.Status() != nil {
-		t.Fatalf("readonly PON must not apply or start rollback: res=%+v rb=%+v", ponRes, rb.Status())
+		t.Fatalf("readonly PON must not start a write: res=%+v rb=%+v", ponRes, rb.Status())
 	}
 
-	// Non-dry-run Bridge write stays preview-only and does not arm rollback
+	// Non-dry-run bridge write stays preview-only.
 	brBody := `{"dry_run":false,"config":{"bridges":[{"name":"br-lan","pon_mode":"untagged","lan_ports":["lan1"],"lan_mode":"untagged"}],"offload":{"epon_untagged":true},"management":{"bridge_name":"br-lan","ip_addr":"192.168.1.1","netmask":"255.255.255.0"}}}`
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/bridge", bytes.NewBufferString(brBody)))
@@ -90,7 +127,7 @@ func TestReadOnlyProtection(t *testing.T) {
 	var brRes model.ApplyResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &brRes)
 	if brRes.Applied || !brRes.DryRun || rb.Status() != nil {
-		t.Fatalf("readonly bridge must not apply or start rollback: res=%+v rb=%+v", brRes, rb.Status())
+		t.Fatalf("readonly bridge must not start a write: res=%+v rb=%+v", brRes, rb.Status())
 	}
 
 	// Reboot does not execute in readonly mode

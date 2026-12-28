@@ -192,7 +192,6 @@ type ManagementConfig struct {
 	IPAddr     string `json:"ip_addr"`
 	Netmask    string `json:"netmask"`
 	Gateway    string `json:"gateway,omitempty"`
-	DNS        string `json:"dns,omitempty"`
 }
 
 type OffloadConfig struct {
@@ -229,13 +228,10 @@ type ApplyResponse struct {
 }
 
 type RollbackStatus struct {
-	Phase        string    `json:"phase"`
-	Pending      bool      `json:"pending"`
-	Token        string    `json:"token"`
-	Scope        string    `json:"scope"`
-	StartedAt    time.Time `json:"started_at"`
-	DeadlineAt   time.Time `json:"deadline_at"`
-	RemainingSec int       `json:"remaining_sec"`
+	Phase   string `json:"phase"`
+	Pending bool   `json:"pending"`
+	Token   string `json:"token"`
+	Scope   string `json:"scope"`
 }
 
 type DiagResponse struct {
@@ -302,13 +298,6 @@ type PPUSelftestResult struct {
 	Summary   string            `json:"summary"`
 	Items     []PPUSelftestItem `json:"items"`
 	Raw       string            `json:"raw,omitempty"`
-}
-
-type AccessACLConfig struct {
-	Enabled      bool     `json:"enabled"`
-	AllowedCIDRs []string `json:"allowed_cidrs"`
-	ProtectWeb   bool     `json:"protect_web"`
-	ProtectSSH   bool     `json:"protect_ssh"`
 }
 
 type CPUFreqStatus struct {

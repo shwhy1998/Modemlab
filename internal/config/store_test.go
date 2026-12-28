@@ -184,8 +184,6 @@ func TestPlanBridgeValidation(t *testing.T) {
 		{"invalid mgmt netmask non-contiguous", func(c *model.BridgePageConfig) { c.Management.Netmask = "255.0.255.0" }},
 		{"invalid mgmt netmask zero", func(c *model.BridgePageConfig) { c.Management.Netmask = "0.0.0.0" }},
 		{"invalid mgmt gateway", func(c *model.BridgePageConfig) { c.Management.Gateway = "bad-gw" }},
-		{"invalid mgmt dns", func(c *model.BridgePageConfig) { c.Management.DNS = "114.114.114.114 bad-dns" }},
-		{"unsafe mgmt dns", func(c *model.BridgePageConfig) { c.Management.DNS = "8.8.8.8';reboot" }},
 		{"mtu too small", func(c *model.BridgePageConfig) { c.Bridges[0].MTU = 500 }},
 		{"mtu too large", func(c *model.BridgePageConfig) { c.Bridges[0].MTU = 9001 }},
 		{"invalid bridge mac", func(c *model.BridgePageConfig) { c.Bridges[0].MACAddr = "not-a-mac" }},

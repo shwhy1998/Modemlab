@@ -3,6 +3,7 @@ import {
   Archive,
   Download,
   FileUp,
+  Globe,
   HardDrive,
   Power,
   RotateCcw,
@@ -20,10 +21,12 @@ import {
   useSubTab,
 } from "./shared"
 import { hasDraft } from "./Shell"
-import type { HardwareStatus, NTPConfig } from "./types"
+import { useBridgePreview } from "./Bridge"
+import { validateManagement } from "./bridgeRules"
+import type { BridgePageConfig, HardwareStatus, ManagementConfig, NTPConfig } from "./types"
 import "./settings.css"
 
-const maintTabs = ["update", "backup", "hardware", "power"] as const
+const maintTabs = ["mgmt", "update", "backup", "hardware", "power"] as const
 type MaintTab = (typeof maintTabs)[number]
 
 type Validation = {
@@ -279,7 +282,7 @@ function TimeSyncBlock({ cfg }: { cfg: NTPConfig }) {
         value={text}
         disabled={!enabled}
         onChange={(e) => edit(e.target.value)}
-        placeholder="主路由 IP 或域名，多个地址用空格分隔"
+        placeholder="局域网 NTP 服务器 IP，多个地址用空格分隔"
       />
       {dirty && (
         <div className="ml-pane-dirty">
@@ -326,7 +329,7 @@ function BackupBlock() {
       </div>
       <small>
         备份包含光口认证凭据、桥接与管理地址、NTP 和 SSH 配置，请妥善保管。
-        管理白名单、PHY 参数和硬件设置不在备份范围内。
+        PHY 参数和硬件设置不在备份范围内。
       </small>
       <div className="grid gap-3">
         <Picker
@@ -522,9 +525,68 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
   )
 }
 
+function ManagementNetwork({ initial }: { initial: BridgePageConfig }) {
+  const { preview, reading } = useBridgePreview()
+  const [draft, set] = useState<Partial<ManagementConfig>>({})
+  const management = { ...initial.management, ...draft }
+  const dirty = Object.entries(draft).some(
+    ([key, value]) => (initial.management[key as keyof ManagementConfig] || "") !== value,
+  )
+  const config = { ...initial, bridges: initial.bridges || [], management }
+  const error = validateManagement(config)
+
+  return (
+    <div className="ml-pane-content ml-pane-form" data-ml-dirty={dirty || undefined}>
+      <header className="ml-pane-title">
+        <div>
+          <h2>管理网络</h2>
+          <small>
+            管理地址固定在 br-lan，已禁用 DHCP 和 RA。修改 IP 后请使用新地址访问控制台。
+          </small>
+        </div>
+      </header>
+      <section className="ml-pane-group first">
+        <h3>静态管理地址</h3>
+        <div className="grid gap-3">
+          <Field
+            label="管理 IP 地址"
+            value={management.ip_addr}
+            onChange={(e) => set({ ...draft, ip_addr: e.target.value.trim() })}
+          />
+          <Field
+            label="子网掩码"
+            value={management.netmask}
+            onChange={(e) => set({ ...draft, netmask: e.target.value.trim() })}
+          />
+          <Field
+            label="默认网关（可选）"
+            placeholder="同网段管理和 NTP 校时可留空"
+            value={management.gateway || ""}
+            onChange={(e) => set({ ...draft, gateway: e.target.value.trim() })}
+          />
+        </div>
+      </section>
+      {dirty && (
+        <div className="ml-pane-dirty">
+          {error ? (
+            <p role="alert" className="warning mr-auto">{error}</p>
+          ) : (
+            <small>管理网络有未应用的变更</small>
+          )}
+          <Actions
+            disabled={!!error || reading}
+            reset={() => set({})}
+            preview={() => preview("管理网络", { management })}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Maintenance() {
   const { o, busy, pending, confirm, notify } = useDevice()
-  const [tab, setTab] = useSubTab<MaintTab>("system", maintTabs, "update")
+  const [tab, setTab] = useSubTab<MaintTab>("system", maintTabs, "mgmt")
   function switchTab(next: MaintTab) {
     if (next === tab) return
     if (hasDraft()) {
@@ -577,6 +639,15 @@ export function Maintenance() {
         </div>
 
         <nav className="ml-pane-nav">
+          <button
+            type="button"
+            className="ml-pane-item"
+            aria-current={tab === "mgmt" ? "page" : undefined}
+            onClick={() => switchTab("mgmt")}
+          >
+            <Globe size={16} />
+            <span>管理网络</span>
+          </button>
           <button
             type="button"
             className="ml-pane-item"
@@ -638,6 +709,12 @@ export function Maintenance() {
       </aside>
 
       <div className="ml-pane-main">
+        {tab === "mgmt" && (
+          <Resource<BridgePageConfig> path="bridge">
+            {(cfg) => <ManagementNetwork initial={cfg} />}
+          </Resource>
+        )}
+
         {tab === "update" && (
           <div className="ml-pane-content">
             <header className="ml-pane-title">

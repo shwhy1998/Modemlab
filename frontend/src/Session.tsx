@@ -13,7 +13,7 @@ import {
 } from "./shared"
 import { Mark } from "./Shell"
 import type {
-  AccessACLConfig, BridgePageConfig, ConfigBundle, HardwareConfig,
+  BridgePageConfig, ConfigBundle, HardwareConfig,
   NTPConfig, PONConfig, PortPHYConfig, RollbackStatus, SSHConfig,
 } from "./types"
 
@@ -167,15 +167,6 @@ export function previewRows(path: string, payload: object, steps: string[] = [])
       if (changes("-A")) rows["接收与发送流控"] = state(p.pause)
       return rows
     }
-    case "system/acl": {
-      const a = config as AccessACLConfig
-      const services = [a.protect_web && "控制台", a.protect_ssh && "SSH"].filter(Boolean)
-      return {
-        管理白名单: state(a.enabled),
-        受限服务: a.enabled ? services.join("、") : "不再按白名单限制访问",
-        [a.enabled ? "允许的来源" : "保存的来源"]: a.allowed_cidrs.join("、") || "无",
-      }
-    }
     case "system/ssh": {
       const s = config as SSHConfig
       return {
@@ -222,6 +213,11 @@ export function previewRows(path: string, payload: object, steps: string[] = [])
         ].filter(Boolean).join("、")
       }
       rows["管理地址"] = b.management?.ip_addr || "未设置"
+      if ("management_only" in payload && payload.management_only) {
+        rows["子网掩码"] = b.management.netmask
+        rows["默认网关"] = b.management.gateway || "无"
+        return rows
+      }
       rows["EPON / GPON 硬件直通"] = `${state(!!b.offload?.epon_untagged)} / ${state(!!b.offload?.gpon_untagged)}`
       for (const item of b.bridges ?? []) {
         if (!item?.name) continue
@@ -315,92 +311,28 @@ export function Review({
   )
 }
 
-export function Recovery({
-  status: r,
-  ip,
-  finish,
-  busy,
-  offline,
-}: {
+export function Recovery({ status, ip, retry, busy, offline }: {
   status: RollbackStatus
   ip: string
-  finish: (action: "confirm" | "rollback") => void
+  retry: () => void
   busy: boolean
   offline: boolean
 }) {
-  const phase = r.phase || "ready"
-  const ready = phase === "ready"
-  const labels: Record<string, string> = {
-    applying: "正在应用",
-    restoring: "正在回滚",
-    failed: "回滚失败，请重试",
-    ready: "请确认连接",
-  }
   const target = new URL(location.href)
   if (ip) target.hostname = ip
-  // Interpolate the last device sample between polls. The device, not the
-  // browser clock, determines whether a change was committed or rolled back.
-  const [tick, setTick] = useState<{ sample: RollbackStatus; age: number }>()
-  useEffect(() => {
-    if (!ready || offline) return
-    const start = performance.now()
-    const timer = setInterval(() => {
-      const age = Math.floor((performance.now() - start) / 1000)
-      setTick({ sample: r, age })
-      if (age >= 5) clearInterval(timer)
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [r, ready, offline])
-  const age = tick?.sample === r ? tick.age : 0
-  const seconds = Math.max(0, r.remaining_sec - age)
-  const counting = ready && !offline && age < 5 && seconds > 0
-  const message = offline
-    ? "连接中断，等待核实变更状态"
-    : ready && !counting
-      ? "正在向设备核实变更状态"
-      : labels[phase] || phase
+  const failed = status.phase === "failed"
+  const message = offline ? "等待重新连接" : failed ? "恢复原配置失败" :
+    status.phase === "restoring" ? "应用失败，正在恢复原配置" : "正在应用"
   return (
-    <section className="ml-recovery" aria-label="配置确认">
+    <section className="ml-recovery" aria-label="配置状态">
       <div className="ml-recovery-row">
         <div className="ml-recovery-status">
-          <h2 role="status">{r.scope} · {message}</h2>
-          {counting && <small><strong>{seconds} 秒</strong>内未确认将自动回滚</small>}
+          <h2 role="status">{status.scope} · {message}</h2>
         </div>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            disabled={busy || (!ready && phase !== "failed")}
-            onClick={() => finish("rollback")}
-          >
-            {phase === "failed" ? "重试回滚" : "立即回滚"}
-          </Button>
-          <Button
-            disabled={busy || !counting || !!ip}
-            onClick={() => finish("confirm")}
-          >
-            确认连接
-          </Button>
-        </div>
+        {failed && <Button disabled={busy} onClick={retry}>重试恢复</Button>}
       </div>
-      {ip && phase !== "restoring" && phase !== "failed" && (
-        <p>
-          管理地址变更后，请前往{" "}
-          <a
-            className="ml-mono text-[var(--blue)] underline"
-            href={target.href}
-          >
-            {ip}
-          </a>{" "}
-          登录并确认连接。
-        </p>
-      )}
-      {counting && (
-        <progress
-          aria-label="剩余确认时间"
-          className="w-full h-1 accent-[var(--blue)]"
-          max={60}
-          value={seconds}
-        />
+      {ip && status.phase === "applying" && (
+        <p>管理地址变更后，请前往 <a className="ml-mono text-[var(--blue)] underline" href={target.href}>{ip}</a> 登录。</p>
       )}
     </section>
   )

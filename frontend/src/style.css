@@ -95,7 +95,6 @@ pre {
 .ml-logo,
 .ml-icon,
 .ml-nav,
-.ml-cap,
 .ml-find,
 .ml-identity,
 .ml-kv,
@@ -125,13 +124,6 @@ pre {
   flex-shrink: 0;
   background: var(--primary);
   color: var(--color-primary-foreground);
-}
-.ml-cap {
-  gap: 7px;
-  border-left: 1px solid var(--line);
-  padding-left: 16px;
-  color: var(--blue);
-  font-weight: 600;
 }
 .ml-find {
   gap: 8px;
@@ -498,7 +490,6 @@ button.ml-identity:hover {
   .ml-find span,
   .ml-find kbd,
   .ml-search-hint,
-  .ml-cap,
   .ml-status time {
     display: none;
   }

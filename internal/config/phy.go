@@ -13,8 +13,8 @@ import (
 // RuntimeChange is prepared under the rollback manager's exclusive reservation.
 // Undo must be retryable, including when Apply only partly completed.
 type RuntimeChange struct {
-	Steps               []string
-	Apply, Undo, Commit func() error
+	Steps       []string
+	Apply, Undo func() error
 }
 
 func onOff(v bool) string {
