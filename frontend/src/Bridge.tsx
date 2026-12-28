@@ -162,7 +162,7 @@ function Editor({
         <div>
           <DialogTitle>{original ? "编辑通道" : "新增通道"}</DialogTitle>
           <DialogDescription>
-            保存到草稿后，可集中预览所有变更。
+            编辑完成后，在通道列表统一保存并应用。
           </DialogDescription>
         </div>
         <div className="br-drawer-body grid gap-4 min-w-0">
@@ -310,7 +310,7 @@ function PHYModal({
   port: PortPHYInfo
   close: () => void
 }) {
-  const { plan } = useDevice()
+  const { saveConfig, o, busy, pending, offline } = useDevice()
   const [cfg, setCfg] = useState<PortPHYConfig>({
     name: port.name,
     autoneg: port.autoneg,
@@ -379,13 +379,13 @@ function PHYModal({
             取消
           </Button>
           <Button
-            disabled={!changed}
+            disabled={!changed || o.readonly || busy || pending || offline}
             onClick={() => {
               close()
-              plan("ports/phy", { config: cfg }, `${port.name.toUpperCase()} 物理层`)
+              saveConfig("ports/phy", { config: cfg }, `${port.name.toUpperCase()} 物理层`)
             }}
           >
-            预览变更
+            保存并应用
           </Button>
         </div>
       </DialogContent>
@@ -395,13 +395,13 @@ function PHYModal({
 
 // Both pages use a full bridge payload. Merge only the edited section into
 // a fresh device read, never the other page's draft or a cached response.
-export function useBridgePreview() {
-  const { plan, notify } = useDevice()
+export function useBridgeSave() {
+  const { saveConfig, notify } = useDevice()
   const [reading, wait] = useState(false)
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
 
-  async function preview(title: string, changes: Partial<BridgePageConfig>) {
+  async function save(title: string, changes: Partial<BridgePageConfig>) {
     if (request.current) return
     const controller = new AbortController()
     request.current = controller
@@ -410,7 +410,7 @@ export function useBridgePreview() {
       const current = await api<BridgePageConfig>("bridge", undefined,
         AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
       if (!controller.signal.aborted)
-        plan("bridge", { config: { ...current, ...changes }, management_only: !!changes.management }, title)
+        saveConfig("bridge", { config: { ...current, ...changes }, management_only: !!changes.management }, title)
     } catch (e) {
       if (!controller.signal.aborted) notify(errorText(e))
     } finally {
@@ -418,12 +418,12 @@ export function useBridgePreview() {
       if (!controller.signal.aborted) wait(false)
     }
   }
-  return { preview, reading }
+  return { save, reading }
 }
 
 function Channels({ initial }: { initial: BridgePageConfig }) {
   const { o, busy, pending } = useDevice()
-  const { preview, reading } = useBridgePreview()
+  const { save, reading } = useBridgeSave()
   const [tab, setTab] = useSubTab<BridgeTab>("bridge", bridgeTabs, "channels")
   const [draft, set] = useState<Partial<Pick<BridgePageConfig, "bridges" | "offload">>>({})
   const cfg = { ...initial, ...draft }
@@ -709,7 +709,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
               </Button>
             </header>
             {phyState === "error" && <p role="alert" className="warning">PHY 读取失败，请刷新重试。</p>}
-            {dirty && <p className="warning">请先应用或还原通道转发草稿，再调整网口参数。</p>}
+            {dirty && <p className="warning">请先保存通道转发变更，再调整网口参数。</p>}
 
             <section className="ml-pane-group first">
               <div className="scroll br-list br-ports-table">
@@ -974,8 +974,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
               )}
               <Actions
                 disabled={!!error || reading}
-                reset={() => set({})}
-                preview={() => preview("通道转发", {
+                save={() => save("通道转发", {
                   ...(channelsDirty && { bridges }),
                   ...(offloadDirty && { offload }),
                 })}

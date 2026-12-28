@@ -9,10 +9,10 @@ import {
   Settings2,
 } from "lucide-react"
 import { Shell, hasDraft, type Theme } from "./Shell"
-import { Context, api, errorText, type Auth } from "./shared"
+import { Context, api, errorText, type Auth, type Decision, invalidateConfig } from "./shared"
 import type { OverviewResponse, ApplyResponse } from "./types"
 import type { Point } from "./Traffic"
-import { Session, Review, Recovery, previewRows, type ReviewDecision } from "./Session"
+import { Session, Review, Recovery } from "./Session"
 import { Home } from "./Home"
 import { Pon } from "./Pon"
 import { Bridge } from "./Bridge"
@@ -81,7 +81,7 @@ function Dashboard({
   const [busy, wait] = useState(false),
     locked = useRef(false)
   const [notice, notify] = useState("")
-  const [decision, confirm] = useState<ReviewDecision>()
+  const [decision, confirm] = useState<Decision>()
   const [epoch, reload] = useState(0)
   const [ip, redirect] = useState("")
   const [refresh, request] = useState(0)
@@ -91,6 +91,7 @@ function Dashboard({
   const frozen = useRef(false),
     gap = useRef(false)
   function refreshConfig() {
+    invalidateConfig()
     reload((v) => v + 1)
     redirect("")
     confirm(undefined)
@@ -216,39 +217,34 @@ function Dashboard({
       wait(false)
     }
   }, [])
-  function plan(path: string, payload: object, title: string) {
-    if (pending) return
-    execute(async () => {
-      const preview = await api<ApplyResponse>(path, {
+  function saveConfig(path: string, payload: object, title: string) {
+    if (pending || busy || o?.readonly || offline || locked.current) return
+    const run = async () => {
+      const result = await api<ApplyResponse>(path, {
         ...payload,
-        dry_run: true,
+        dry_run: false,
       })
-      const risk = path === "ports/phy" || path === "bridge" || path === "system/import"
+      notify(result.summary)
+      if (!result.applied) return
+      generation.current++
+      if (result.rollback?.pending) {
+        token.current = result.rollback.token
+        update((prev) => prev && { ...prev, rollback: result.rollback })
+        const addr = result.new_management_ip
+        if (addr && addr !== location.hostname && !o?.mock_mode)
+          redirect(addr)
+      } else refreshConfig()
+      request((v) => v + 1)
+    }
+    if (path === "system/import") {
       confirm({
-        title: title + " · 变更预览",
-        detail: risk ? preview.summary + "。操作可能中断连接，请先确认有备用管理入口。" : preview.summary,
-        danger: risk,
-        rows: previewRows(path, payload, preview.planned_steps),
-        steps: preview.planned_steps,
-        run: async () => {
-          const result = await api<ApplyResponse>(path, {
-            ...payload,
-            dry_run: false,
-          })
-          notify(result.summary)
-          if (!result.applied) return
-          generation.current++
-          if (result.rollback?.pending) {
-            token.current = result.rollback.token
-            update((prev) => prev && { ...prev, rollback: result.rollback })
-            const addr = result.new_management_ip
-            if (addr && addr !== location.hostname && !o?.mock_mode)
-              redirect(addr)
-          } else refreshConfig()
-          request((v) => v + 1)
-        },
+        title,
+        detail: "导入备份将覆盖设备配置，管理地址可能改变。请确认备份来自可信设备。",
+        danger: true,
+        label: "恢复配置",
+        run,
       })
-    })
+    } else execute(run)
   }
   function retryRestore() {
     if (o?.rollback?.phase !== "failed" || o.readonly) return
@@ -283,7 +279,7 @@ function Dashboard({
         pending,
         execute,
         confirm,
-        plan,
+        saveConfig,
         notify,
       }}
     >

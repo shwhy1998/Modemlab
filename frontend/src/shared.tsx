@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type ComponentProps,
 } from "react"
-import { Eye, EyeOff, RotateCcw } from "lucide-react"
+import { Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -110,7 +110,6 @@ export async function api<T>(
 export type Decision = {
   title: string
   detail: string
-  steps?: string[]
   danger?: boolean
   reset?: boolean
   local?: boolean
@@ -130,13 +129,16 @@ type Controls = {
   busy: boolean
   notify: (s: string) => void
   confirm: (d: Decision) => void
-  plan: (path: string, payload: object, title: string) => void
+  saveConfig: (path: string, payload: object, title: string) => void
   checkAuth: () => void
   execute: (fn: () => Promise<void>) => void
 }
 export const Context = createContext<Controls | null>(null)
 export const useDevice = () => useContext(Context)!
 const resourceCache = new Map<string, unknown>()
+export function invalidateConfig() {
+  resourceCache.clear()
+}
 if (typeof window !== "undefined") {
   window.addEventListener("expired", () => resourceCache.clear())
 }
@@ -301,24 +303,15 @@ export function Choices({
     </Tabs>
   )
 }
-export function Actions({
-  reset,
-  preview,
-  disabled,
-}: {
-  reset: () => void
-  preview: () => void
+export function Actions({ save, disabled }: {
+  save: () => void
   disabled?: boolean
 }) {
-  const { busy, pending } = useDevice()
+  const { busy, pending, o, offline } = useDevice()
   return (
     <div className="actions" data-ml-dirty="true">
-      <Button variant="ghost" onClick={reset}>
-        <RotateCcw />
-        还原
-      </Button>
-      <Button disabled={disabled || busy || pending} onClick={preview}>
-        预览变更
+      <Button disabled={disabled || busy || pending || o.readonly || offline} onClick={save}>
+        保存并应用
       </Button>
     </div>
   )

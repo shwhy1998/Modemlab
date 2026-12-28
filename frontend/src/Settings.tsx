@@ -213,7 +213,7 @@ function AccountPane() {
 }
 
 function SshPane({ initial }: { initial: SSHConfig }) {
-  const { plan } = useDevice()
+  const { saveConfig } = useDevice()
   const [cfg, set] = useState<SSHConfig>({
     ...initial,
     interface: initial.interface || "lan",
@@ -358,17 +358,8 @@ function SshPane({ initial }: { initial: SSHConfig }) {
           <small>SSH 访问有未应用的变更</small>
           <Actions
             disabled={locked || badPort}
-            reset={() => {
-              set({
-                ...initial,
-                interface: initial.interface || "lan",
-                idle_timeout: initial.idle_timeout ?? 0,
-                gateway_ports: !!initial.gateway_ports,
-              })
-              edit(original)
-            }}
-            preview={() =>
-              plan(
+            save={() =>
+              saveConfig(
                 "system/ssh",
                 { config: { ...cfg, authorized_keys: keys } },
                 "SSH 访问",

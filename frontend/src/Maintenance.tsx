@@ -21,7 +21,7 @@ import {
   useSubTab,
 } from "./shared"
 import { hasDraft } from "./Shell"
-import { useBridgePreview } from "./Bridge"
+import { useBridgeSave } from "./Bridge"
 import { validateManagement } from "./bridgeRules"
 import type { BridgePageConfig, HardwareStatus, ManagementConfig, NTPConfig } from "./types"
 import "./settings.css"
@@ -257,7 +257,7 @@ function UpdateBlock({ firmware = false }: { firmware?: boolean }) {
 }
 
 function TimeSyncBlock({ cfg }: { cfg: NTPConfig }) {
-  const { o, plan } = useDevice()
+  const { o, saveConfig } = useDevice()
   const original = cfg.servers?.join(" ") || ""
   const [text, edit] = useState(original),
     [enabled, toggle] = useState(cfg.enabled)
@@ -289,12 +289,8 @@ function TimeSyncBlock({ cfg }: { cfg: NTPConfig }) {
           <small>时间同步有未应用的变更</small>
           <Actions
             disabled={enabled && !servers.length}
-            reset={() => {
-              edit(original)
-              toggle(cfg.enabled)
-            }}
-            preview={() =>
-              plan("system/ntp", { config: { enabled, servers } }, "时间同步")
+            save={() =>
+              saveConfig("system/ntp", { config: { enabled, servers } }, "时间同步")
             }
           />
         </div>
@@ -304,14 +300,14 @@ function TimeSyncBlock({ cfg }: { cfg: NTPConfig }) {
 }
 
 function BackupBlock() {
-  const { busy, pending, plan, notify } = useDevice()
+  const { busy, pending, saveConfig, notify } = useDevice()
   const [file, set] = useState<File>()
-  async function preview() {
+  async function save() {
     if (!file) return
     try {
       const bundle = JSON.parse(await file.text())
       if (!bundle?.pon || !bundle?.bridge) throw Error()
-      plan("system/import", { bundle }, "恢复设备配置")
+      saveConfig("system/import", { bundle }, "恢复设备配置")
     } catch {
       notify("无法读取配置，请选择 Modemlab 导出的 JSON 文件")
     }
@@ -349,8 +345,8 @@ function BackupBlock() {
             >
               移除文件
             </Button>
-            <Button onClick={preview} disabled={!file || pending || busy}>
-              预览恢复
+            <Button onClick={save} disabled={!file || pending || busy}>
+              恢复配置
             </Button>
           </div>
         )}
@@ -360,7 +356,7 @@ function BackupBlock() {
 }
 
 function HardwarePane({ initial }: { initial: HardwareStatus }) {
-  const { plan } = useDevice()
+  const { saveConfig } = useDevice()
   const [gov, setGov] = useState(initial.cpufreq.governor || "schedutil")
   const [night, setNight] = useState(!!initial.led_night_mode)
   const dirty =
@@ -507,12 +503,8 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
         <div className="ml-pane-dirty">
           <small>硬件与电源配置有未应用的变更</small>
           <Actions
-            reset={() => {
-              setGov(initial.cpufreq.governor || "schedutil")
-              setNight(!!initial.led_night_mode)
-            }}
-            preview={() =>
-              plan(
+            save={() =>
+              saveConfig(
                 "system/hardware",
                 { config: { governor: gov, led_night_mode: night } },
                 "硬件与电源",
@@ -526,7 +518,7 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
 }
 
 function ManagementNetwork({ initial }: { initial: BridgePageConfig }) {
-  const { preview, reading } = useBridgePreview()
+  const { save, reading } = useBridgeSave()
   const [draft, set] = useState<Partial<ManagementConfig>>({})
   const management = { ...initial.management, ...draft }
   const dirty = Object.entries(draft).some(
@@ -575,8 +567,7 @@ function ManagementNetwork({ initial }: { initial: BridgePageConfig }) {
           )}
           <Actions
             disabled={!!error || reading}
-            reset={() => set({})}
-            preview={() => preview("管理网络", { management })}
+            save={() => save("管理网络", { management })}
           />
         </div>
       )}

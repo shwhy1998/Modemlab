@@ -319,29 +319,6 @@ dd {
 .ml-login [role="alert"] {
   overflow-wrap: anywhere;
 }
-.ml-preview-values {
-  border-block: 1px solid var(--line);
-}
-.ml-preview-values > div {
-  padding-block: 8px;
-}
-.ml-preview-values dt {
-  flex: none;
-}
-.ml-preview-values dd {
-  min-width: 0;
-  font-weight: 500;
-}
-.ml-preview-steps summary {
-  width: fit-content;
-  color: var(--blue);
-  cursor: pointer;
-  font-size: 13px;
-}
-.ml-preview-steps pre {
-  margin-top: 10px;
-  scrollbar-width: thin;
-}
 section.ml-recovery {
   position: sticky;
   top: 48px;

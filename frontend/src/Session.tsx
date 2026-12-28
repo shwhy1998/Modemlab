@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { Check, Copy } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   ApiError,
@@ -7,15 +6,11 @@ import {
   Modal,
   api,
   errorText,
-  modes,
   type Auth,
   type Decision,
 } from "./shared"
 import { Mark } from "./Shell"
-import type {
-  BridgePageConfig, ConfigBundle, HardwareConfig,
-  NTPConfig, PONConfig, PortPHYConfig, RollbackStatus, SSHConfig,
-} from "./types"
+import type { RollbackStatus } from "./types"
 
 export function Session({
   children,
@@ -146,125 +141,20 @@ export function Session({
   )
 }
 
-export type ReviewDecision = Decision & { rows?: Record<string, string> }
-
-// Only surface known display fields. Never render the full request, which
-// may contain PON passwords, SSH keys, or an entire configuration backup.
-export function previewRows(path: string, payload: object, steps: string[] = []): Record<string, string> {
-  const { config, bundle } = payload as { config?: unknown; bundle?: ConfigBundle }
-  const state = (enabled: boolean) => enabled ? "开启" : "关闭"
-  switch (path) {
-    case "ports/phy": {
-      const p = config as PortPHYConfig
-      const rows: Record<string, string> = { 网口: p.name.toUpperCase() }
-      // On real hardware the plan only includes changed parameters. A false
-      // value in the form can also mean unsupported or unreadable.
-      const commands = steps.filter((line) => line.startsWith("ethtool "))
-      const changes = (flag: string) =>
-        !commands.length || commands.some((line) => line.startsWith(`ethtool ${flag} `))
-      if (changes("-s")) rows["速率"] = p.autoneg ? "自动协商" : `固定 ${p.speed_mbps} Mbps · 全双工`
-      if (changes("--set-eee")) rows["EEE 节能"] = state(p.eee)
-      if (changes("-A")) rows["接收与发送流控"] = state(p.pause)
-      return rows
-    }
-    case "system/ssh": {
-      const s = config as SSHConfig
-      return {
-        SSH: `${state(s.enabled)} · 端口 ${s.port}`,
-        监听接口: s.interface === "lan" ? "仅管理网桥 (lan)" : "全部接口",
-        空闲断开超时: s.idle_timeout ? `${s.idle_timeout} 秒` : "不限时",
-        远程端口转发: state(!!s.gateway_ports),
-        密码登录: state(s.password_auth),
-        "root 密码登录": state(s.root_password_auth),
-        授权公钥: `${s.authorized_keys?.length ?? 0} 条`,
-      }
-    }
-    case "system/ntp": {
-      const n = config as NTPConfig
-      return { 时间同步: state(n.enabled), 时间服务器: n.servers.join("、") || "无" }
-    }
-    case "system/hardware": {
-      const h = config as HardwareConfig
-      return { CPU调频: h.governor, 面板熄灯: state(h.led_night_mode) }
-    }
-    case "pon": {
-      const p = config as PONConfig
-      const rows: Record<string, string> = { 光口制式: modes[p.mode] || "其他" }
-      if (p.operator_id) rows["运营商"] = p.operator_id
-      if (p.epon_auth_mode) rows["认证模式"] = p.epon_auth_mode
-      if (p.omcc_version) rows["OMCC 版本"] = p.omcc_version
-      if (p.ddm_rx_offset) rows["接收光功率偏移"] = p.ddm_rx_offset
-      if (p.ddm_tx_offset) rows["发射光功率偏移"] = p.ddm_tx_offset
-      const identity = [
-        p.loid && "LOID", p.serial_number && "序列号", p.pon_mac && "MAC",
-        (p.loid_password || p.ploam_password) && "认证密码",
-      ].filter(Boolean)
-      if (identity.length) rows["提交的认证项"] = identity.join("、")
-      return rows
-    }
-    case "bridge":
-    case "system/import": {
-      const b = bundle?.bridge ?? (config as BridgePageConfig)
-      const rows: Record<string, string> = {}
-      if (bundle) {
-        rows["恢复项目"] = [
-          "光口认证", "通道转发", bundle.ssh && "SSH",
-          (bundle.ntp?.enabled || !!bundle.ntp?.servers?.length) && "时间同步",
-        ].filter(Boolean).join("、")
-      }
-      rows["管理地址"] = b.management?.ip_addr || "未设置"
-      if ("management_only" in payload && payload.management_only) {
-        rows["子网掩码"] = b.management.netmask
-        rows["默认网关"] = b.management.gateway || "无"
-        return rows
-      }
-      rows["EPON / GPON 硬件直通"] = `${state(!!b.offload?.epon_untagged)} / ${state(!!b.offload?.gpon_untagged)}`
-      for (const item of b.bridges ?? []) {
-        if (!item?.name) continue
-        const pon = item.pon_mode === "vlan" ? `VLAN ${item.pon_vlan}` : "光口"
-        const ports = item.lan_ports?.join("、").toUpperCase() || "未绑定"
-        const vlan = item.lan_mode === "vlan" ? ` · VLAN ${item.lan_vlan}` : ""
-        rows[item.name] = item.enabled ? `${pon} → ${ports}${vlan}` : "停用"
-      }
-      return rows
-    }
-    default:
-      return {}
-  }
-}
-
 export function Review({
   decision: d,
   close,
   submit,
   readonly,
 }: {
-  decision: ReviewDecision
+  decision: Decision
   close: () => void
   submit: () => void
   readonly: boolean
 }) {
   const [text, edit] = useState("")
-  const [copied, set] = useState("")
-  const details = useRef<HTMLDetailsElement>(null)
-  const commands = d.steps?.map((step) =>
-    step.replace(/((?:pon\.main\.(?:loid|loid_password|ploam_password|serial_number)|network\.\S+\.macaddr)=).*/i, "$1'***'"),
-  ).join("\n")
   return (
     <Modal title={d.title} description={d.detail} close={close}>
-      {d.rows && Object.keys(d.rows).length > 0 && (
-        <dl className="ml-preview-values">
-          {Object.entries(d.rows).map(([label, value]) => (
-            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-          ))}
-        </dl>
-      )}
-      {commands && (
-        <details ref={details} className="ml-preview-steps">
-          <summary>核对完整执行计划（{d.steps?.length} 步）</summary>
-          <pre tabIndex={0}>{commands}</pre>
-        </details>
-      )}
       {d.reset && (
         <Field
           label="输入 RESET 确认恢复出厂设置"
@@ -272,28 +162,8 @@ export function Review({
           onChange={(e) => edit(e.target.value)}
         />
       )}
-      {readonly && !d.local && <p className="warning">当前为只读模式，仅可预览。</p>}
+      {readonly && !d.local && <p className="warning">只读模式下无法保存。</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {commands && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mr-auto"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(commands)
-                set("已复制")
-                setTimeout(() => set(""), 1800)
-              } catch {
-                if (details.current) details.current.open = true
-                set("请手动复制")
-              }
-            }}
-          >
-            {copied === "已复制" ? <Check size={14} /> : <Copy size={14} />}
-            {copied || "复制计划"}
-          </Button>
-        )}
         <Button variant="outline" onClick={close}>
           {readonly && !d.local ? "关闭" : "取消"}
         </Button>
