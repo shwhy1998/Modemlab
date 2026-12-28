@@ -49,7 +49,6 @@
   white-space: nowrap;
   border-collapse: collapse;
   font-size: 12px;
-  text-align: left;
 }
 .br-scene .scroll :is(th, td) {
   font-weight: 400;
@@ -62,7 +61,6 @@
   color: var(--muted);
 }
 .br-scene .scroll :is(td, th):last-child {
-  text-align: right;
   width: 1%;
   color: var(--muted);
 }
@@ -118,7 +116,6 @@
   cursor: pointer;
 }
 .br-channels-table td:last-child {
-  text-align: right;
   white-space: nowrap;
 }
 .br-channels-table td:last-child button {
@@ -328,6 +325,7 @@
     border-top: 1px solid var(--line);
   }
   .br-channels-table tbody td {
+    text-align: left;
     padding: 0;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -444,10 +442,10 @@
 .phy-count { color: var(--warn); font-weight: 600; }
 .phy-divider { margin-inline: 2px; }
 .br-ports-table .br-counters { font-family: ui-monospace, Consolas, monospace; }
-.br-ports-table :is(th,td):last-child { text-align: right; }
-.br-ports-table th:last-child { padding-right: 24px; }
-.br-ports-table td:last-child { padding-right: 4px; }
 @container (min-width: 721px) {
+  .br-ports-table :is(.phy-state, .phy-services) { justify-content: center; }
+  .br-ports-table .phy-add { margin-inline: auto; }
+  .br-ports-table .br-name { text-align: left; }
   .br-ports-table tbody td { padding-block: 13px; }
   .br-ports-table .br-assigned { width: 25%; }
   .br-ports-table :is(th,td):first-child { width: 16%; }
@@ -470,7 +468,7 @@
     padding-block: 14px;
     border-top: 1px solid var(--line);
   }
-  .br-ports-table tbody td { padding: 0; font-size: 12px; }
+  .br-ports-table tbody td { text-align: left; padding: 0; font-size: 12px; }
   .br-ports-table .br-row-actions { grid-area: 1 / 3; justify-self: end; }
   .br-ports-table .br-assigned { grid-area: 2 / 1 / 3 / -1; }
   .br-ports-table .br-counters { text-align: right; }

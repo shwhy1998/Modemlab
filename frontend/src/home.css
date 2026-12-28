@@ -546,7 +546,6 @@
   table-layout: fixed;
   border-spacing: 0;
   border-collapse: collapse;
-  text-align: left;
   font-size: 12px;
   margin: 0;
 }
@@ -560,7 +559,6 @@
   vertical-align: middle;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: left;
 }
 .home-ports th {
   height: 30px;
@@ -595,11 +593,9 @@
 .home-ports th:nth-child(4) {
   width: 18%;
 }
-.home-ports :is(th, td):nth-child(n + 5) {
-  text-align: right;
-}
 .home-ports .ms-jack {
-  display: flex;
+  display: inline-flex;
+  vertical-align: middle;
   align-items: center;
   gap: 9px;
   font-weight: 500;

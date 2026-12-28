@@ -466,7 +466,6 @@
 .pon-table :is(th, td) {
   font-size: 12px;
   padding: 10px;
-  text-align: left;
   white-space: nowrap;
   border-bottom: 1px solid var(--line);
 }

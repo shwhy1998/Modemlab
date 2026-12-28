@@ -216,11 +216,15 @@ dd {
   max-width: 100%;
   scrollbar-width: thin;
 }
+/* Every column shares one axis, including sticky headers. */
+table :is(th, td) {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .scroll > table {
   width: 100%;
   border-collapse: collapse;
   white-space: nowrap;
-  text-align: left;
   font-size: 13px;
 }
 .scroll :is(th, td) {
