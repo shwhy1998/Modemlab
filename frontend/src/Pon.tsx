@@ -15,6 +15,7 @@ import {
   Actions,
   api,
   Choices,
+  copyText,
   Field,
   modes,
   Resource,
@@ -107,7 +108,8 @@ function Copyable({ value, label }: { value?: string; label: string }) {
         title={copied ? "已复制" : "复制" + label}
         aria-label={"复制" + label}
         onClick={() =>
-          navigator.clipboard?.writeText(value).then(() => {
+          copyText(value).then((ok) => {
+            if (!ok) return
             setCopied(true)
             setTimeout(() => setCopied(false), 1500)
           })

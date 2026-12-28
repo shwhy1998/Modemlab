@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { api, Choices, errorText, Rows, scrollMainTop, useSubTab } from "./shared"
+import { api, Choices, copyText, errorText, Rows, scrollMainTop, useSubTab } from "./shared"
 import type {
   DiagResponse,
   FrameReport,
@@ -680,12 +680,11 @@ function Logs({ raw }: { raw: string }) {
           size="sm"
           disabled={!ordered.length}
           onClick={() =>
-            navigator.clipboard
-              ?.writeText(ordered.map((r) => r.raw).join("\n"))
-              .then(() => {
-                setCopied(true)
-                setTimeout(() => setCopied(false), 1500)
-              })
+            copyText(ordered.map((r) => r.raw).join("\n")).then((ok) => {
+              if (!ok) return
+              setCopied(true)
+              setTimeout(() => setCopied(false), 1500)
+            })
           }
         >
           {copied ? <Check size={14} /> : <Copy size={14} />}

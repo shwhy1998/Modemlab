@@ -39,6 +39,33 @@ export function scrollMainTop() {
   window.scrollTo(0, 0)
 }
 
+export async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      /* Fall back to execCommand on restricted or plain-HTTP origins. */
+    }
+  }
+  const ta = document.createElement("textarea")
+  ta.value = text
+  ta.setAttribute("readonly", "")
+  ta.style.position = "fixed"
+  ta.style.top = "-9999px"
+  ta.style.opacity = "0"
+  document.body.appendChild(ta)
+  ta.select()
+  let ok = false
+  try {
+    ok = document.execCommand("copy")
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(ta)
+  return ok
+}
+
 export function useSubTab<T extends string>(
   page: string,
   valid: readonly T[],
