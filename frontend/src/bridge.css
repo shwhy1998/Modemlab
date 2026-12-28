@@ -220,6 +220,7 @@
   padding: 22px 22px 0;
   box-shadow: -6px 0 24px #1622350a;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: thin;
 }
 .br-drawer [data-slot="dialog-title"] {

@@ -31,7 +31,11 @@ export const errorText = (e: unknown) =>
   e instanceof Error ? e.message : String(e)
 
 export function scrollMainTop() {
-  document.querySelector("main")?.scrollTo({ top: 0, behavior: "instant" })
+  for (const el of document.querySelectorAll(
+    "main, .pon-main, .ml-pane-main, .home-ports-scroll",
+  )) {
+    el.scrollTo({ top: 0, behavior: "instant" })
+  }
   window.scrollTo(0, 0)
 }
 

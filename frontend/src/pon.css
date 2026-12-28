@@ -2,6 +2,9 @@
 .ml-page:has(.pon-shell) {
   padding: 0;
   gap: 0;
+  height: 100%;
+  overflow: hidden;
+  display: block;
 }
 .ml-page:has(.pon-shell) > h1 {
   display: none;
@@ -10,8 +13,10 @@
 .pon-shell {
   display: grid;
   grid-template-columns: clamp(260px, 20vw, 288px) minmax(0, 1fr);
-  min-height: calc(100dvh - 48px);
+  height: 100%;
+  min-height: 0;
   min-width: 0;
+  overflow: hidden;
   color: var(--ink);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -19,8 +24,7 @@
 
 /* ── Left Secondary Sidebar (Aligns flush with 48px header & 56px icon rail) ── */
 .pon-sidebar {
-  position: sticky;
-  top: 0;
+  position: static;
   height: 100%;
   border-right: 1px solid var(--line);
   background: color-mix(in srgb, var(--rail) 55%, var(--paper));
@@ -30,6 +34,8 @@
   gap: 16px;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  overscroll-behavior: contain;
 }
 .pon-side-head {
   padding: 0 10px 14px;
@@ -178,6 +184,12 @@
 /* ── Right Balanced Content Area ── */
 .pon-main {
   min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  overscroll-behavior: contain;
   padding: 28px clamp(28px, 4.5vw, 56px) 44px;
   background: var(--paper);
 }
@@ -482,13 +494,20 @@
 
 /* ── Responsive ── */
 @media (max-width: 960px) {
+  .ml-page:has(.pon-shell) {
+    overflow-y: auto;
+    display: grid;
+  }
   .pon-shell {
     grid-template-columns: minmax(0, 1fr);
+    height: auto;
     min-height: 0;
+    overflow: visible;
   }
   .pon-sidebar {
     position: static;
     height: auto;
+    overflow: visible;
     border-right: 0;
     border-bottom: 1px solid var(--line);
     padding: 16px 20px;
@@ -533,6 +552,8 @@
     padding: 6px 10px;
   }
   .pon-main {
+    height: auto;
+    overflow: visible;
     padding: 20px;
   }
   .pon-steps {

@@ -520,6 +520,48 @@
   gap: 12px;
   min-height: 46px;
 }
+@media (min-width: 681px) and (min-height: 600px) {
+  .ml-home {
+    overflow: hidden;
+  }
+  .home {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .home .topo-frame,
+  .home .home-traffic,
+  .home .home-optical {
+    flex-shrink: 0;
+  }
+  .home-ports {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 0;
+  }
+  .home-ports .ms-top {
+    flex-shrink: 0;
+  }
+  .home-ports-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-bottom: 12px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+    overscroll-behavior: contain;
+  }
+  .home-ports thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+}
 .home-ports h2 {
   font-weight: 600;
   font-size: 14px;
@@ -706,9 +748,10 @@
   position: fixed;
   inset: 0 0 0 auto;
   z-index: 71;
-  width: min(390px, 100vw);
+  width: min(390px, 100%);
   height: 100dvh;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 24px;
   background: var(--paper);
   color: var(--ink);

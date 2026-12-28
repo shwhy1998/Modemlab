@@ -376,6 +376,9 @@ section.ml-recovery {
 .ml-page:has(.ml-pane) {
   padding: 0;
   gap: 0;
+  height: 100%;
+  overflow: hidden;
+  display: block;
 }
 .ml-page:has(.ml-pane) > h1 {
   display: none;
@@ -383,15 +386,16 @@ section.ml-recovery {
 .ml-pane {
   display: grid;
   grid-template-columns: clamp(260px, 20vw, 288px) minmax(0, 1fr);
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
   min-width: 0;
+  overflow: hidden;
   color: var(--ink);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .ml-pane-side {
-  position: sticky;
-  top: 0;
+  position: static;
   height: 100%;
   border-right: 1px solid var(--line);
   background: color-mix(in srgb, var(--rail) 55%, var(--paper));
@@ -402,6 +406,7 @@ section.ml-recovery {
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  overscroll-behavior: contain;
 }
 .ml-pane-head {
   padding: 0 10px 14px;
@@ -546,6 +551,12 @@ section.ml-recovery {
 }
 .ml-pane-main {
   min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  overscroll-behavior: contain;
   padding: 28px clamp(28px, 4.5vw, 56px) 44px;
   background: var(--paper);
 }
@@ -753,13 +764,20 @@ section.ml-recovery {
   text-align: right;
 }
 @media (max-width: 960px) {
+  .ml-page:has(.ml-pane) {
+    overflow-y: auto;
+    display: grid;
+  }
   .ml-pane {
     grid-template-columns: minmax(0, 1fr);
+    height: auto;
     min-height: 0;
+    overflow: visible;
   }
   .ml-pane-side {
     position: static;
     height: auto;
+    overflow: visible;
     border-right: 0;
     border-bottom: 1px solid var(--line);
     padding: 16px 20px;
@@ -813,6 +831,8 @@ section.ml-recovery {
     padding: 6px 10px;
   }
   .ml-pane-main {
+    height: auto;
+    overflow: visible;
     padding: 20px;
   }
 }
