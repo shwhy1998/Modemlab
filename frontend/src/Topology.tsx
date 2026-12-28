@@ -68,61 +68,63 @@ function Fiber() {
 function Jack() {
   const uid = useId()
   const paint = (name: string) => `url(#${uid}-${name})`
-  const wires = ["#ffdbc0", "#ef7c24", "#c6f8d5", "#266cdc", "#c7e1ff", "#1eaf66", "#f5e5d3", "#9a6041"]
   return (
     <svg viewBox="0 0 80 80" aria-hidden="true">
       <defs>
-        <linearGradient id={uid + "-boot"} x2="0" y2="1">
-          <stop stopColor="#3186f0" />
-          <stop offset=".2" stopColor="#81caff" />
-          <stop offset=".52" stopColor="#2b86f0" />
-          <stop offset=".85" stopColor="#1657c3" />
-          <stop offset="1" stopColor="#113e88" />
+        <linearGradient id={uid + "-jacket"} x2="0" y2="1">
+          <stop stopColor="#2875d2" />
+          <stop offset=".22" stopColor="#64bdff" />
+          <stop offset=".5" stopColor="#2681ef" />
+          <stop offset=".89" stopColor="#1252bf" />
+          <stop offset="1" stopColor="#163f91" />
         </linearGradient>
-        <linearGradient id={uid + "-glass"} x2=".28" y2="1">
-          <stop stopColor="#fff" />
-          <stop offset=".42" stopColor="#d8edff" stopOpacity=".78" />
-          <stop offset=".86" stopColor="#98b8d7" stopOpacity=".91" />
-          <stop offset="1" stopColor="#7793b1" />
+        <linearGradient id={uid + "-shell"} x2=".12" y2="1">
+          <stop stopColor="#f5fbff" />
+          <stop offset=".26" stopColor="#daeafa" />
+          <stop offset=".76" stopColor="#aac3dc" />
+          <stop offset="1" stopColor="#7895b3" />
         </linearGradient>
-        <linearGradient id={uid + "-gold"}>
-          <stop stopColor="#ce8122" />
-          <stop offset=".28" stopColor="#fff6ad" />
-          <stop offset=".68" stopColor="#ffcb50" />
-          <stop offset="1" stopColor="#be7418" />
+        <linearGradient id={uid + "-core"} x2="0" y2="1">
+          <stop stopColor="#5a7799" />
+          <stop offset=".4" stopColor="#b2d2ee" />
+          <stop offset="1" stopColor="#50739a" />
         </linearGradient>
       </defs>
-      <g transform="rotate(-27 40 40)" strokeLinejoin="round">
-        <rect x="57" y="36" width="22" height="10" rx="5" fill={paint("boot")} />
-        <path d="M38 28H50L63 35H67V47H63L50 55H38Z" fill={paint("boot")} stroke="#1650a4" />
-        {[51, 55.5, 60].map((x, i) => (
-          <g key={x} transform={`translate(${x} 41) scale(1 ${1 - i * .2})`}>
-            <path d="M0-11Q4-1 0 11" stroke="#0a438e" strokeWidth="2.4" fill="none" />
-            <path d="M1-11Q5-1 1 11" stroke="#87caff" strokeWidth="1.1" fill="none" />
+      <g transform="rotate(-27 40 40)" strokeLinejoin="round" strokeLinecap="round">
+        {/* Cable and tapered strain relief */}
+        <rect x="52" y="36" width="27" height="12" rx="6" fill={paint("jacket")} />
+        <path d="M43 30H50C55 30 57 34 64 34H66V50H64C57 50 55 54 50 54H43Z"
+          fill={paint("jacket")} stroke="#1958a9" strokeWidth=".8" />
+        {[53, 57, 61].map((x, i) => (
+          <g key={x} transform={`translate(${x} 42) scale(1 ${1 - i * .14})`}>
+            <path d="M0-9Q2 0 0 9" stroke="#104896" strokeWidth="2" fill="none" />
+            <path d="M1-9Q3 0 1 9" stroke="#81cbff" fill="none" />
           </g>
         ))}
-        <path d="M35 30 40 25H51L46 30Z" fill="#8fd3ff" />
-        <path d="M35 30H46V58H35Z" fill={paint("boot")} stroke="#155abd" />
-        <path d="M46 30 51 25V53L46 58Z" fill="#1752ad" />
-        <path d="M12 29 18 23 40 17H45L43 21 23 27 21 30Z" fill={paint("glass")} stroke="#839db8" />
-        <path d="M17 25 40 18H44" fill="none" stroke="#f5fbff" strokeWidth="1.4" />
-        <path d="M6 29 11 25H41L36 29Z" fill="#eaf7ff" stroke="#a1bad5" />
-        <rect x="6" y="29" width="31" height="29" rx="2" fill={paint("glass")} stroke="#7896b4" strokeWidth="1.3" />
-        <rect x="8" y="31" width="26" height="25" rx="1" fill="#395371" />
-        {wires.map((color, i) => (
-          <g key={color} transform={`translate(0 ${33 + i * 3})`}>
-            <path d={`M17 0H23L33 ${(3.5 - i) * 1.5}H36`} fill="none" stroke={color} strokeWidth="1.65" />
-            <rect x="7" y="-1" width="12" height="2" rx=".55" fill={paint("gold")} />
-          </g>
-        ))}
-        <path d="M20 30H36V57H20Z" fill="#d4ebff" opacity=".28" />
-        <path d="M21 30H28L22 57H20V38Z" fill="#fff" opacity=".31" />
-        <rect x="29" y="34" width="5" height="19" rx="1" fill="#def3ff" fillOpacity=".4" stroke="#e0f6ff" />
-        <path d="M7 30H36M7 56.5H36M37 31H44" stroke="#ecf9ff" strokeWidth="1.3" />
+        <path d="M34 30 39 27H49L45 30Z" fill="#88cfff" />
+        <path d="M45 30 49 27Q53 40 49 53L45 56Z" fill="#124692" />
+        <rect x="33" y="30" width="13" height="26" rx="2" fill={paint("jacket")} stroke="#1658ad" />
+        <path d="M36 32H44" stroke="#9ad8ff" />
+        {/* Moulded side wall, cable stop and crimp recess */}
+        <path d="M3 33 8 29H38L33 33Z" fill="#ecf8ff" stroke="#9ab5ce" />
+        <path d="M3 33H35V55H12L10 53H3Z" fill={paint("shell")} stroke="#7794b2" />
+        <path d="M9 37H18L23 35H34V51H23L18 48H9Z" fill={paint("core")} />
+        <path d="M33 38H24L19 40H10M33 47H24L19 46H10" stroke="#ebf7ff" strokeOpacity=".72" fill="none" />
+        <path d="M6 36V50M9 35V51M14 51H20" stroke="#7998b8" fill="none" />
+        <path d="M4 34H34M4 52H10L12 54H34" stroke="#f6fdff" fill="none" />
+        <rect x="24" y="35" width="6" height="16" rx="1.2" fill="#c8e2fa" fillOpacity=".65" stroke="#f1fbff" />
+        <path d="M26 37V49" stroke="#7598ba" />
+        <path d="M15 34H21L15 52H10Z" fill="#fff" opacity=".34" />
+        {/* Flexible latch, viewed from the side opposite the contact face */}
+        <path d="M8 31V28L14 25V22H20V24L36 18H41L40 21L21 28H16L13 31Z"
+          fill={paint("shell")} stroke="#7994b0" />
+        <path d="M9 28 15 25V22H20M21 24 36 18H41" stroke="#f3fbff" fill="none" />
+        <path d="M12 30 16 27H21L39 20" stroke="#7796b4" fill="none" />
       </g>
     </svg>
   )
 }
+
 export function speed(p?: PortStatus) {
   if (!p?.up || !(p.speed_mbps > 0)) return "—"
   return p.speed_mbps >= 1000
