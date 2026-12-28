@@ -396,3 +396,32 @@ func TestManagementOnlyWritesLAN(t *testing.T) {
 		t.Fatal("invalid bridge accepted")
 	}
 }
+
+func TestRunPONAction(t *testing.T) {
+	st := NewStore(false)
+	var cmds []string
+	st.SetRunner(func(name string, args ...string) (string, error) {
+		cmds = append(cmds, name+" "+strings.Join(args, " "))
+		return "", nil
+	})
+	cases := []struct {
+		action string
+		want   string
+	}{
+		{"register", "/usr/sbin/zte-ponctl reregister"},
+		{"calibrate", "/usr/sbin/zte-ponctl recalibrate"},
+		{"reinit", "/usr/sbin/zte-ponctl reinit"},
+	}
+	for i, tc := range cases {
+		msg, err := st.RunPONAction(tc.action)
+		if err != nil || msg == "" {
+			t.Fatalf("RunPONAction(%q) failed: msg=%q err=%v", tc.action, msg, err)
+		}
+		if cmds[i] != tc.want {
+			t.Fatalf("RunPONAction(%q) ran %q, want %q", tc.action, cmds[i], tc.want)
+		}
+	}
+	if _, err := st.RunPONAction("unknown"); err == nil {
+		t.Fatal("expected error for unsupported PON action")
+	}
+}

@@ -301,24 +301,27 @@ func (s *Store) ApplyPON(cfg model.PONConfig) error {
 	return s.runStep("/etc/init.d/zte-pond", "restart")
 }
 
-// RunPONAction executes a whitelisted zte-pon-mgr maintenance action.
+// RunPONAction executes a whitelisted zte-ponctl maintenance action.
 func (s *Store) RunPONAction(action string) (string, error) {
-	labels := map[string]string{
-		"register":  "已触发 ONU 重新注册",
-		"calibrate": "已完成 BOSA 光模块重新校准",
-		"reinit":    "已重新初始化光口 SerDes 与驱动",
+	actions := map[string]struct {
+		subcmd string
+		label  string
+	}{
+		"register":  {subcmd: "reregister", label: "已触发 ONU 重新注册"},
+		"calibrate": {subcmd: "recalibrate", label: "已完成 BOSA 光模块重新校准"},
+		"reinit":    {subcmd: "reinit", label: "已重新初始化光口 SerDes 与驱动"},
 	}
-	msg, ok := labels[action]
+	spec, ok := actions[action]
 	if !ok {
 		return "", fmt.Errorf("不支持的光口操作：%q", action)
 	}
 	if s.mock {
-		return msg + "（Mock 模拟）", nil
+		return spec.label + "（Mock 模拟）", nil
 	}
-	if err := s.runStep("/usr/sbin/zte-pon-mgr", action); err != nil {
+	if err := s.runStep("/usr/sbin/zte-ponctl", spec.subcmd); err != nil {
 		return "", err
 	}
-	return msg, nil
+	return spec.label, nil
 }
 
 // ApplyBridge writes bridge devices, interface sections, management interface, npu_pon sysfs parameters,
