@@ -194,12 +194,12 @@ function DevicePanel({
         <Line label="管理 IP" value={cfg.management.ip_addr} mono />
       )}
       <Line label="运行时间" value={uptime(s.uptime_sec)} />
+      <Line label="主机名" value={s.hostname} mono />
       <Line label="内核版本" value={"Linux " + s.kernel} mono />
-      <Line label="固件版本" value={s.firmware} mono />
       <Line label="控制台版本" value={s.app_version} mono />
       {expanded && (
         <>
-          <Line label="主机名" value={s.hostname} mono />
+          <Line label="固件版本" value={s.firmware} mono />
           <Line label="设备时间" value={s.local_time || "—"} />
         </>
       )}
