@@ -303,9 +303,8 @@ const searchTabs: Record<string, readonly [string, string, string][]> = {
     ["flows", "OLT 业务流", "OLT OMCI 业务流"],
   ],
   bridge: [
-    ["channels", "业务通道", "VLAN 宽带 IPTV通道 桥接"],
+    ["channels", "业务通道", "VLAN 宽带 IPTV通道 桥接 EPON GPON 无标签硬件直通 offload 硬件卸载"],
     ["ports", "物理网口与 PHY", "PHY 物理层 EEE 流控 自动协商 锁速"],
-    ["offload", "硬件卸载 (PPU)", "卸载 offload 硬件直通"],
   ],
   security: [
     ["account", "管理员与会话", "密码 root 管理员密码 登录"],
@@ -315,7 +314,7 @@ const searchTabs: Record<string, readonly [string, string, string][]> = {
     ["light", "光链路趋势", "光功率 收光 发光 趋势 FEC dBm"],
     ["protocol", "ONU 协议", "ONU 协议 事件"],
     ["frames", "控制报文抓包", "抓包 报文 控制帧"],
-    ["forward", "PPU 硬件转发", "PPU PPU自检 自检 转发测试"],
+    ["forward", "PPU 硬件转发", "PPU PPU自检 自检 转发测试 槽位 FDB 硬件卸载"],
     ["ports", "网口与链路", "网口诊断 丢包 错包"],
     ["iptv", "IPTV 组播", "IPTV 组播 IGMP"],
     ["logs", "系统日志", "日志 logread logs"],

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import {
-  Cpu,
+  ArrowUpRight,
   EthernetPort,
   Globe,
   Network,
@@ -40,7 +40,7 @@ import type {
 import { lanPorts, validateManagement, validateRoutes } from "./bridgeRules"
 import "./bridge.css"
 
-const bridgeTabs = ["channels", "ports", "offload"] as const
+const bridgeTabs = ["channels", "ports"] as const
 type BridgeTab = (typeof bridgeTabs)[number]
 
 const kinds: Record<string, string> = {
@@ -523,7 +523,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
           >
             <Waypoints size={16} />
             <span>业务通道</span>
-            {channelsDirty ? (
+            {dirty ? (
               <span className="ml-pane-dot" aria-label="有未保存修改" />
             ) : (
               <em className="ml-pane-meta">{bridges.length}</em>
@@ -538,18 +538,6 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
             <EthernetPort size={16} />
             <span>物理网口与 PHY</span>
             <em className="ml-pane-meta">{onlineLan}/4</em>
-          </button>
-          <button
-            type="button"
-            className="ml-pane-item"
-            aria-current={tab === "offload" ? "page" : undefined}
-            onClick={() => switchTab("offload")}
-          >
-            <Cpu size={16} />
-            <span>硬件卸载 (PPU)</span>
-            {offloadDirty && (
-              <span className="ml-pane-dot" aria-label="有未保存修改" />
-            )}
           </button>
         </nav>
 
@@ -707,6 +695,24 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                 </table>
               </div>
             </section>
+            <section className="ml-pane-group br-direct">
+              <div className="ml-pane-group-head">
+                <h3>无标签硬件直通</h3>
+                <a href="#diag/forward">PPU 状态与自检 <ArrowUpRight size={14} /></a>
+              </div>
+              <div className="br-direct-switches">
+                <Toggle
+                  label="10G-EPON / EPON"
+                  value={offload.epon_untagged}
+                  set={(v) => set({ ...draft, offload: { ...offload, epon_untagged: v } })}
+                />
+                <Toggle
+                  label="XG-PON / GPON"
+                  value={offload.gpon_untagged}
+                  set={(v) => set({ ...draft, offload: { ...offload, gpon_untagged: v } })}
+                />
+              </div>
+            </section>
           </div>
         )}
 
@@ -823,139 +829,15 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
           </div>
         )}
 
-        {tab === "offload" && (
-          <div className="ml-pane-content">
-            <header className="ml-pane-title">
-              <div>
-                <h2>硬件卸载 (PPU / ZFP V4.0)</h2>
-                <small>
-                  配置 npu_pon 二层无标签直通开关并查看当前硬件卸载槽位，完整硬件自检已统一归口至「诊断与日志 · PPU 硬件转发」。
-                </small>
-              </div>
-            </header>
-
-            <section className="ml-pane-group first">
-              <div className="stats">
-                <div>
-                  <small>引擎状态</small>
-                  <strong>
-                    {ppu.d13u_armed
-                      ? "D13U 就绪"
-                      : ppu.ppu_armed
-                        ? "PPU 就绪"
-                        : "未就绪"}
-                  </strong>
-                </div>
-                <div>
-                  <small>VID 键</small>
-                  <strong>{ppu.vid_key_active ? "已启用" : "未启用"}</strong>
-                </div>
-                <div>
-                  <small>硬件槽位</small>
-                  <strong>{ppu.slots?.length || 0} 个</strong>
-                </div>
-                <div>
-                  <small>表项溢出</small>
-                  <strong>{ppu.ovf}</strong>
-                </div>
-              </div>
-            </section>
-
-            <section className="ml-pane-group">
-              <h3>无标签直通参数</h3>
-              <Toggle
-                label="EPON 无标签直通 (l2br_epon_untagged)"
-                hint="上海电信等 10G-EPON 无 VLAN 标签 PPPoE 桥接需开启以命中硬件卸载"
-                value={offload.epon_untagged}
-                set={(v) =>
-                  set({ ...draft, offload: { ...offload, epon_untagged: v } })
-                }
-              />
-              <Toggle
-                label="GPON 无标签直通 (l2br_gpon_untagged)"
-                hint="XG-PON / GPON 无标签业务桥接硬件直通开关"
-                value={offload.gpon_untagged}
-                set={(v) =>
-                  set({ ...draft, offload: { ...offload, gpon_untagged: v } })
-                }
-              />
-            </section>
-
-            <section className="ml-pane-group">
-              <div className="ml-pane-group-head">
-                <h3>PPU 硬件槽位表</h3>
-                <small>当前由内核 npu_pon 实时同步</small>
-              </div>
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>槽位</th>
-                      <th>网桥</th>
-                      <th>模式</th>
-                      <th>PON 接口</th>
-                      <th>LAN 接口</th>
-                      <th>硬件 FDB</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {!ppu.slots?.length && (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="text-center text-muted-foreground"
-                        >
-                          暂无活跃硬件槽位
-                        </td>
-                      </tr>
-                    )}
-                    {ppu.slots?.map((sl) => (
-                      <tr key={sl.index}>
-                        <td>
-                          <code>#{sl.index}</code>
-                        </td>
-                        <td>
-                          <code>{sl.bridge}</code>
-                        </td>
-                        <td>
-                          <code>{sl.mode}</code>
-                        </td>
-                        <td>
-                          <code>{sl.pon_dev || "—"}</code>
-                        </td>
-                        <td>
-                          <code>{sl.lan_dev || "—"}</code>
-                        </td>
-                        <td>
-                          <code>
-                            {sl.fdb_hw} / {sl.fdb_sw}
-                          </code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-          </div>
-        )}
-
         {dirty && (
-          <div
-            className={
-              tab === "channels" || tab === "ports"
-                ? "ml-pane-content ml-pane-wide"
-                : "ml-pane-content"
-            }
-          >
+          <div className="ml-pane-content ml-pane-wide">
             <div className="ml-pane-dirty">
               {error ? (
                 <p role="alert" className="warning mr-auto">
                   {error}
                 </p>
               ) : (
-                <small>通道转发有未应用的草稿变更</small>
+                <small>通道转发有未保存的变更</small>
               )}
               <Actions
                 disabled={!!error || reading}

@@ -452,7 +452,7 @@ function Forward({
     <div className="dg-stack">
       <section className="dg-block">
         <div className="dg-block-head">
-          <h3>PPU 硬件卸载槽位</h3>
+          <h3>硬件槽位</h3>
           <small className="mono">{flags.join(" · ") || "未检测到启用项"}</small>
         </div>
         <div className="dg-kpis">
@@ -490,7 +490,7 @@ function Forward({
         <div className="dg-block-head">
           <div>
             <h3>PPU 硬件自检</h3>
-            <small>执行 zwrt-ppu-selftest 全量核验硬件卸载微码与转发路径</small>
+            <small>检查微码、转发路径、PON SerDes 和 ZCAM 状态。</small>
           </div>
           <Button
             size="sm"
@@ -502,7 +502,7 @@ function Forward({
             {testing ? "正在自检…" : selftest ? "重新自检" : "运行自检"}
           </Button>
         </div>
-        {selftest ? (
+        {selftest && (
           <div className="dg-st-wrap">
             <div className="dg-st-summary">
               <strong>自检汇总</strong>
@@ -557,10 +557,6 @@ function Forward({
                 )
               })}
             </div>
-          </div>
-        ) : (
-          <div className="dg-empty-card">
-            点击「运行自检」即时检测 PPU / D13U / PON SerDes / ZCAM 硬件状态。
           </div>
         )}
       </section>
@@ -804,7 +800,7 @@ export function Diagnostics() {
     light: ["光链路趋势", "24 小时内存光功率与温度曲线、FEC 纠错统计与光模块状态。"],
     protocol: ["ONU 协议与事件", "EPON / GPON 协议状态机、认证守护进程与光口事件记录。"],
     frames: ["控制报文抓包", "按需拉取 OAM / OMCI 脱敏控制帧快照用于协议排障。"],
-    forward: ["PPU 硬件转发", "D13U 二层直通硬件槽位、FDB 统计与 PPU 硬件自检。"],
+    forward: ["PPU 硬件转发", "查看硬件直通状态与转发表。"],
     ports: ["网口与链路", "物理网口错误丢包计数与内核网络接口链路状态。"],
     iptv: ["IPTV 组播对照", "NPU 硬件组播引擎、IGMP Snooping 与软硬表项一致性核对。"],
     logs: ["系统日志 (logread)", "按日志级别与关键词实时筛选设备运行日志。"],

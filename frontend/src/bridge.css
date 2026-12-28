@@ -534,3 +534,23 @@
   .phy-summary { gap: 8px; font-size: 12px; flex-wrap: wrap; }
   .phy-summary > span + span { padding-left: 8px; }
 }
+
+.br-direct .ml-pane-group-head a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--blue);
+}
+.br-direct a:hover { text-decoration: underline; }
+.br-direct-switches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px 32px;
+}
+.br-direct-switches .toggle {
+  padding: 12px 16px;
+  background: var(--rail);
+  border-radius: 8px;
+  font-size: 13px;
+}

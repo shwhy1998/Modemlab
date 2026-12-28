@@ -31,6 +31,7 @@ const pages = [
 ] as const
 const activePage = () => {
   if (location.hash === "#bridge/mgmt") history.replaceState(null, "", "#system/mgmt")
+  if (location.hash === "#bridge/offload") history.replaceState(null, "", "#bridge/channels")
   const key = location.hash.slice(1).split("/")[0]
   return pages.find((p) => p[0] === key) || pages[0]
 }
