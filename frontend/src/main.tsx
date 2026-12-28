@@ -60,7 +60,9 @@ function point(o: OverviewResponse): Point | null {
     }
   }
   if (!hasDown || !hasUp) return null
-  return { time: Date.now(), down, up }
+  const parsed = o.timestamp ? Date.parse(o.timestamp) : NaN
+  const time = Number.isFinite(parsed) ? parsed : Date.now()
+  return { time, down, up }
 }
 
 const SAMPLES_KEY = "modemlab_traffic_samples"
@@ -185,6 +187,53 @@ function Dashboard({
   useEffect(() => {
     const controller = new AbortController()
     let running = false
+    let syncingTraffic = false
+    function mergeServerSamples(incoming: Point[]) {
+      if (!incoming.length) return
+      append((points) => {
+        const latest = incoming[incoming.length - 1].time
+        const cutoff = latest - 900000
+        const byTime = new Map<number, Point>()
+        for (const p of points) {
+          if (p.time > cutoff && !p.gap) byTime.set(p.time, p)
+        }
+        for (const p of incoming) {
+          if (p.time > cutoff) byTime.set(p.time, { time: p.time, down: p.down, up: p.up })
+        }
+        const merged = Array.from(byTime.values()).sort((a, b) => a.time - b.time)
+        // Drop near-duplicate samples (< 800ms apart) so server history and live polls blend cleanly.
+        const deduped: Point[] = []
+        for (const p of merged) {
+          const prev = deduped[deduped.length - 1]
+          if (prev && p.time - prev.time < 800) {
+            deduped[deduped.length - 1] = p
+          } else {
+            deduped.push(p)
+          }
+        }
+        saveSamples(deduped)
+        return deduped
+      })
+    }
+    async function syncTraffic() {
+      if (syncingTraffic || frozen.current) return
+      syncingTraffic = true
+      try {
+        const res = await api<{ samples?: Point[] }>(
+          "traffic",
+          undefined,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        )
+        if (!controller.signal.aborted && Array.isArray(res.samples)) {
+          mergeServerSamples(res.samples)
+          gap.current = false
+        }
+      } catch {
+        // Non-fatal: overview polling continues and retries backfill on reconnect.
+      } finally {
+        syncingTraffic = false
+      }
+    }
     async function poll() {
       if (running) return
       running = true
@@ -209,16 +258,19 @@ function Dashboard({
           if (!next) {
             gap.current = true
           } else {
-            const sample = { ...next, gap: gap.current }
+            const hadGap = gap.current
             gap.current = false
             append((points) => {
+              const last = points[points.length - 1]
+              if (last && next.time <= last.time) return points
               const updated = [
-                ...points.filter((p) => p.time > sample.time - 900000),
-                sample,
+                ...points.filter((p) => p.time > next.time - 900000),
+                next,
               ]
               saveSamples(updated)
               return updated
             })
+            if (hadGap) void syncTraffic()
           }
         }
       } catch (e) {
@@ -229,10 +281,14 @@ function Dashboard({
         running = false
       }
     }
+    void syncTraffic()
     poll()
     const timer = setInterval(poll, 2000)
     const visibility = () => {
-      if (!document.hidden) poll()
+      if (!document.hidden) {
+        void syncTraffic()
+        poll()
+      }
     }
     document.addEventListener("visibilitychange", visibility)
     return () => {

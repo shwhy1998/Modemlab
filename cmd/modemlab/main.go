@@ -63,6 +63,7 @@ func main() {
 	sampleCtx, stopSampling := context.WithCancel(context.Background())
 	defer stopSampling()
 	go col.RunHistory(sampleCtx)
+	go col.RunTraffic(sampleCtx)
 	store := config.NewStore(*mockMode)
 	rb := apply.NewManager(*mockMode, *readOnly)
 	srv := server.New(col, store, rb, *mockMode, *readOnly)

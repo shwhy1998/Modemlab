@@ -29,6 +29,7 @@ type netSample struct {
 
 type Collector struct {
 	history    opticalHistory
+	traffic    trafficHistory
 	mock       bool
 	appVersion string
 

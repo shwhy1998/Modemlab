@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/auth/password", s.handleAuthPassword)
 
 	mux.HandleFunc("/api/v1/overview", s.handleOverview)
+	mux.HandleFunc("/api/v1/traffic", s.handleTraffic)
 	mux.HandleFunc("/api/v1/pon", s.handlePON)
 	mux.HandleFunc("/api/v1/pon/status", s.handlePONStatus)
 	mux.HandleFunc("/api/v1/pon/action", s.handlePONAction)
@@ -196,6 +197,16 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.col.CollectOverview(s.rb.Status(), s.readOnly))
+}
+
+func (s *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"samples": s.col.TrafficHistory(),
+	})
 }
 
 func (s *Server) handlePON(w http.ResponseWriter, r *http.Request) {
