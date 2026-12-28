@@ -35,17 +35,15 @@ function opticalReadings(pon: PONStatus) {
   }
 }
 
-function OpticalSummary({ open }: { open: () => void }) {
+function OpticalSummary() {
   const { o: { pon }, offline } = useDevice()
   const { registration, power, temperature } = opticalReadings(pon)
   return (
-    <button type="button" className="home-optical" onClick={open} aria-haspopup="dialog">
+    <div className="home-optical">
       <strong>{offline ? "上次读数" : "PON " + registration}</strong>
       <span>接收 <b>{power}</b></span>
       <span>模块温度 <b>{temperature}</b></span>
-      <ChevronRight size={15} aria-hidden="true" />
-      <span className="sr-only">查看光口详情</span>
-    </button>
+    </div>
   )
 }
 
@@ -337,7 +335,7 @@ export function Home({ samples }: { samples: Point[] }) {
   }, [])
   return (
     <div className="home" data-stale={offline || undefined}>
-      <OpticalSummary open={() => inspect("pon")} />
+      <OpticalSummary />
       <Topology cfg={cfg} inspect={inspect} />
       <Traffic samples={samples} />
       <PortTable routes={cfg?.bridges || []} inspect={inspect} />

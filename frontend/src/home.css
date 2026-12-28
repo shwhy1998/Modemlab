@@ -811,14 +811,6 @@
     font-size: 12.5px;
     font-variant-numeric: tabular-nums;
     text-align: left;
-    cursor: pointer;
-    transition:
-      background 0.12s,
-      border-color 0.12s;
-  }
-  .home-optical:hover {
-    background: var(--soft);
-    border-color: color-mix(in srgb, var(--blue) 45%, transparent);
   }
   .home-optical strong {
     font-weight: 600;
@@ -832,11 +824,6 @@
     color: var(--ink);
     font-family: ui-monospace, Consolas, monospace;
     margin-left: 4px;
-  }
-  .home-optical svg {
-    margin-left: auto;
-    color: var(--muted);
-    flex: none;
   }
 }
 @keyframes home-slide {

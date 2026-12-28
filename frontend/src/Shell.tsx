@@ -15,7 +15,6 @@ import {
   Pause,
   Play,
   LogOut,
-  ChevronRight,
   Menu,
   Check,
   EthernetPort,
@@ -45,12 +44,11 @@ const themes = [
   ["system", "跟随系统", Monitor],
 ] as const
 type Pages = readonly (readonly [string, string, LucideIcon, unknown])[]
-type Drawer = "menu" | "search" | "device" | "optic" | "account" | "theme"
+type Drawer = "menu" | "search" | "device" | "account" | "theme"
 const titles = {
   menu: "导航",
   search: "搜索设备、端口或功能",
   device: "设备信息",
-  optic: "光信号",
   account: "管理员账户",
   theme: "外观",
 }
@@ -205,10 +203,7 @@ function DevicePanel({
           <Line label="设备时间" value={s.local_time || "—"} />
         </>
       )}
-      <button className="ml-heading" onClick={() => show("optic")}>
-        光信号
-        <ChevronRight size={15} />
-      </button>
+      <h3 className="ml-heading">光信号</h3>
       <Line
         label="接收功率"
         value={rx ? read(p.rx_power_dbm, "dBm", 2) : "—"}
@@ -235,21 +230,12 @@ function DevicePanel({
         value={tx ? read(p.tx_power_dbm, "dBm", 2, true) : "—"}
       />
       <Line label="光模块温度" value={temp ? read(p.temp_c, "°C") : "—"} />
-      {expanded ? (
-        <h3 className="ml-heading">系统资源</h3>
-      ) : (
-        <button className="ml-heading" onClick={() => show("device")}>
-          系统资源
-          <ChevronRight size={15} />
-        </button>
-      )}
+      <h3 className="ml-heading">系统资源</h3>
       <Line label="CPU 负载 · 1 分钟" value={s.load_1?.toFixed(2) ?? "—"} />
-      {expanded && (
-        <Line
-          label="5 / 15 分钟"
-          value={s.load_5.toFixed(2) + " / " + s.load_15.toFixed(2)}
-        />
-      )}
+      <Line
+        label="5 / 15 分钟"
+        value={[s.load_5, s.load_15].map((v) => v?.toFixed(2) ?? "—").join(" / ")}
+      />
       <Line
         label="内存使用"
         value={
@@ -268,30 +254,6 @@ function DevicePanel({
         value={s.soc_temp_c > 0 ? read(s.soc_temp_c, "°C") : "—"}
       />
     </>
-  )
-}
-function Optics() {
-  const {
-    o: { pon: p },
-  } = useDevice()
-  const rx = Number.isFinite(p.rx_power_dbm) && p.rx_power_dbm !== 0
-  const tx = Number.isFinite(p.tx_power_dbm) && (p.online || p.tx_power_dbm !== 0)
-  const temp = Number.isFinite(p.temp_c) && (p.online || p.temp_c > 0)
-  return (
-    <Rows
-      items={{
-        制式: modes[p.mode] || p.mode,
-        注册状态: p.online ? "在线" : "离线",
-        链路: p.link_state || "—",
-        认证: p.auth_state || "—",
-        接收功率: rx ? read(p.rx_power_dbm, "dBm", 2) : "—",
-        发送功率: tx ? read(p.tx_power_dbm, "dBm", 2, true) : "—",
-        模块温度: temp ? read(p.temp_c, "°C") : "—",
-        电压: p.voltage_v > 0 ? read(p.voltage_v, "V", 2) : "—",
-        偏置电流: p.bias_ma > 0 ? read(p.bias_ma, "mA") : "—",
-        "CRC / EOP": p.crc32_err + " / " + p.eop_err,
-      }}
-    />
   )
 }
 // Keep the first entry of each group aligned with its useSubTab default.
@@ -681,14 +643,6 @@ export function Shell({
               <div>
                 <DevicePanel expanded show={show} offline={offline} />
               </div>
-            )}
-            {drawer === "optic" && (
-              <>
-                <Optics />
-                <Button variant="outline" onClick={() => go("diag")}>
-                  查看诊断与日志
-                </Button>
-              </>
             )}
             {drawer === "theme" && (
               <div className="ml-list">

@@ -49,9 +49,14 @@ html {
 html:has(
   [data-slot="dialog-content"].br-drawer,
   [data-slot="dialog-content"].ml-drawer,
-  .home-drawer
+  .home-inspector
 ) {
   overflow-y: hidden;
+  scrollbar-gutter: auto;
+}
+html:has(.ml-drawer, .br-drawer, .home-inspector) body[data-scroll-locked] {
+  /* Keep the page width stable without reserving space beside fixed drawers. */
+  scrollbar-gutter: stable;
 }
 html body[data-scroll-locked] {
   margin-right: 0 !important;
@@ -172,7 +177,6 @@ pre {
   background: var(--soft);
 }
 .ml-find:hover,
-button.ml-heading:hover,
 button.ml-identity:hover {
   color: var(--blue);
 }
@@ -406,6 +410,10 @@ button.ml-identity:hover {
   background: var(--paper);
   color: var(--ink);
   box-shadow: var(--shadow);
+}
+.ml-drawer, .br-drawer, .home-inspector {
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
 }
 .ml-drawer[data-state="open"] {
   animation: ml-slide-in 0.16s ease-out;
