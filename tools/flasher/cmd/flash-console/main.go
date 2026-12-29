@@ -1063,7 +1063,7 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 	a.logf("OK", "本地 %s 校验通过 (131072 B, CRC32=0x%08x, MD5=%s)", targetName, envCRC, expectedMD5)
 
 	toolPath := a.findEnvTool()
-	_, _, toolMD5, toolOK := fileDigests(toolPath)
+	_, toolMD5, _, toolOK := fileDigests(toolPath)
 	if !toolOK || toolMD5 == "" {
 		return fmt.Errorf("本地缺少静态写闪存工具 mtd_env_tool / mtd-env-tool-linux-arm64，请勿继续")
 	}
@@ -1094,7 +1094,7 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 	}
 	out, err = tc.exec("chmod +x /tmp/mtd_env_tool && md5sum /tmp/mtd_env_tool", 15*time.Second)
 	if err != nil || !strings.Contains(strings.ToLower(out), toolMD5) {
-		a.logf("ERR", "mtd_env_tool MD5 不匹配（未动闪存）: %s", strings.TrimSpace(out))
+		a.logf("ERR", "mtd_env_tool MD5 不匹配（未动闪存，本地=%s）: %s", toolMD5, strings.TrimSpace(out))
 		return fmt.Errorf("mtd_env_tool 校验失败（未动闪存）")
 	}
 	a.logf("OK", "mtd_env_tool 校验通过 (MD5=%s)", toolMD5[:12])
