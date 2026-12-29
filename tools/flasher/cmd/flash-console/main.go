@@ -877,15 +877,34 @@ func (t *TelnetClient) exec(cmd string, timeout time.Duration) (string, error) {
 	return out, err
 }
 
-func (a *App) sshRun(cmd string) (string, error) {
-	c := exec.Command("ssh",
+func sshBaseArgs(modemIP string) []string {
+	return []string{
 		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=no",
-		"-o", "UserKnownHostsFile="+nullKnownHostsPath(),
+		"-o", "UserKnownHostsFile=" + nullKnownHostsPath(),
 		"-o", "ConnectTimeout=8",
-		"root@"+a.modemIP,
-		cmd,
-	)
+		"root@" + modemIP,
+	}
+}
+
+func saveStockEnvSafely(stockOut string, raw []byte) (keptExisting bool, err error) {
+	if existing, rerr := os.ReadFile(stockOut); rerr == nil {
+		if _, _, verr := ubootenv.ValidateEnvBlob(existing); verr == nil {
+			return true, nil
+		}
+	}
+	if _, _, ferr := validateFinalEnv(raw); ferr == nil {
+		return false, fmt.Errorf("光猫当前 env 已是 ZWRT 启动配置且本地无原厂备份，已拒绝写入 backup/env_stock.bin 防止污染原厂备份")
+	}
+	if werr := os.WriteFile(stockOut, raw, 0o644); werr != nil {
+		return false, fmt.Errorf("保存 %s 失败: %w", stockOut, werr)
+	}
+	return false, nil
+}
+
+func (a *App) sshRun(cmd string) (string, error) {
+	args := append(sshBaseArgs(a.modemIP), cmd)
+	c := exec.Command("ssh", args...)
 	out, err := c.CombinedOutput()
 	return string(out), err
 }
@@ -995,15 +1014,20 @@ func (a *App) runStep0PrepareEnv(user, pass string) error {
 		return fmt.Errorf("创建 backup 目录失败: %w", err)
 	}
 	stockOut := filepath.Join(backupDir, "env_stock.bin")
-	if err := os.WriteFile(stockOut, raw, 0o644); err != nil {
-		return fmt.Errorf("保存 %s 失败: %w", stockOut, err)
+	keptExisting, err := saveStockEnvSafely(stockOut, raw)
+	if err != nil {
+		return err
 	}
 	finalOut := filepath.Join(a.baseDir, "env_final.bin")
 	if err := os.WriteFile(finalOut, finalBlob, 0o644); err != nil {
 		return fmt.Errorf("保存 %s 失败: %w", finalOut, err)
 	}
 
-	a.logf("OK", "已备份 env_stock.bin (CRC32=0x%08x, MD5=%s)", stockCRC, stockMD5)
+	if keptExisting {
+		a.logf("WARN", "检测到本地已有合法原厂备份 backup/env_stock.bin，已保留原文件未覆盖")
+	} else {
+		a.logf("OK", "已备份 env_stock.bin (CRC32=0x%08x, MD5=%s)", stockCRC, stockMD5)
+	}
 	a.logf("OK", "已合成 env_final.bin (CRC32=0x%08x, MD5=%s, serverip=%s)，可执行步骤 1", finalCRC, finalMD5, a.pcIP)
 	return nil
 }
@@ -1223,12 +1247,8 @@ func (a *App) runStep3Sysupgrade() error {
 	if err != nil {
 		return err
 	}
-	upCmd := exec.Command("ssh",
-		"-o", "StrictHostKeyChecking=no",
-		"-o", "UserKnownHostsFile="+nullKnownHostsPath(),
-		"root@"+a.modemIP,
-		"cat > /tmp/sysupgrade.bin",
-	)
+	upArgs := append(sshBaseArgs(a.modemIP), "cat > /tmp/sysupgrade.bin")
+	upCmd := exec.Command("ssh", upArgs...)
 	upCmd.Stdin = inFile
 	upOut, err := upCmd.CombinedOutput()
 	_ = inFile.Close()
