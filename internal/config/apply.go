@@ -170,9 +170,6 @@ func (s *Store) ApplySSH(cfg model.SSHConfig) error {
 	if err := writeAuthorizedKeysAtomic(s.getAuthKeysPath(), cleanedKeys); err != nil {
 		return err
 	}
-	if err := s.SyncSSHACL(); err != nil {
-		return err
-	}
 	return s.runStep("/etc/init.d/dropbear", "restart")
 }
 
@@ -239,7 +236,7 @@ func (s *Store) ApplyPON(cfg model.PONConfig) error {
 	}
 	isGPON := cfg.Mode == "gpon" || cfg.Mode == "xgpon"
 	if cfg.PLOAMPass != "" && isGPON {
-		if err := s.runStep("uci", "set", fmt.Sprintf("pon.main.ploam_password=%s", cfg.PLOAMPass)); err != nil {
+		if err := s.runStep("uci", "set", fmt.Sprintf("pon.main.registration_id=%s", cfg.PLOAMPass)); err != nil {
 			return err
 		}
 	}
@@ -304,24 +301,27 @@ func (s *Store) ApplyPON(cfg model.PONConfig) error {
 	return s.runStep("/etc/init.d/zte-pond", "restart")
 }
 
-// RunPONAction executes a whitelisted zte-pon-mgr maintenance action.
+// RunPONAction executes a whitelisted zte-ponctl maintenance action.
 func (s *Store) RunPONAction(action string) (string, error) {
-	labels := map[string]string{
-		"register":  "已触发 ONU 重新注册",
-		"calibrate": "已完成 BOSA 光模块重新校准",
-		"reinit":    "已重新初始化光口 SerDes 与驱动",
+	actions := map[string]struct {
+		subcmd string
+		label  string
+	}{
+		"register":  {subcmd: "reregister", label: "已触发 ONU 重新注册"},
+		"calibrate": {subcmd: "recalibrate", label: "已完成 BOSA 光模块重新校准"},
+		"reinit":    {subcmd: "reinit", label: "已重新初始化光口 SerDes 与驱动"},
 	}
-	msg, ok := labels[action]
+	spec, ok := actions[action]
 	if !ok {
 		return "", fmt.Errorf("不支持的光口操作：%q", action)
 	}
 	if s.mock {
-		return msg + "（Mock 模拟）", nil
+		return spec.label + "（Mock 模拟）", nil
 	}
-	if err := s.runStep("/usr/sbin/zte-pon-mgr", action); err != nil {
+	if err := s.runStep("/usr/sbin/zte-ponctl", spec.subcmd); err != nil {
 		return "", err
 	}
-	return msg, nil
+	return spec.label, nil
 }
 
 // ApplyBridge writes bridge devices, interface sections, management interface, npu_pon sysfs parameters,
@@ -441,29 +441,8 @@ func (s *Store) ApplyBridgeDeferred(cfg model.BridgePageConfig, deferReload bool
 		}
 	}
 
-	// Management interface
-	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.device=%s", cfg.Management.BridgeName)); err != nil {
+	if err := s.writeManagement(cfg); err != nil {
 		return nil, err
-	}
-	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.ipaddr=%s", cfg.Management.IPAddr)); err != nil {
-		return nil, err
-	}
-	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.netmask=%s", cfg.Management.Netmask)); err != nil {
-		return nil, err
-	}
-	if cfg.Management.Gateway != "" {
-		if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.gateway=%s", cfg.Management.Gateway)); err != nil {
-			return nil, err
-		}
-	} else {
-		_, _ = s.execCmd("uci", "delete", "network.lan.gateway")
-	}
-	if dns := strings.TrimSpace(cfg.Management.DNS); dns != "" {
-		if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.dns=%s", dns)); err != nil {
-			return nil, err
-		}
-	} else {
-		_, _ = s.execCmd("uci", "delete", "network.lan.dns")
 	}
 
 	// Write npu_pon sysfs parameters
@@ -781,4 +760,50 @@ func renderIPTVMcastIsoScript(cfg model.BridgePageConfig) string {
 	}
 	b.WriteString("}\n")
 	return b.String()
+}
+
+func (s *Store) writeManagement(cfg model.BridgePageConfig) error {
+	// Management interface
+	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.device=%s", cfg.Management.BridgeName)); err != nil {
+		return err
+	}
+	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.ipaddr=%s", cfg.Management.IPAddr)); err != nil {
+		return err
+	}
+	if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.netmask=%s", cfg.Management.Netmask)); err != nil {
+		return err
+	}
+	if cfg.Management.Gateway != "" {
+		if err := s.runStep("uci", "set", fmt.Sprintf("network.lan.gateway=%s", cfg.Management.Gateway)); err != nil {
+			return err
+		}
+	} else {
+		if out, err := s.execCmd("uci", "delete", "network.lan.gateway"); err != nil && !strings.Contains(out, "Entry not found") {
+			return fmt.Errorf("清除网关失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// ApplyManagementDeferred leaves channel membership, hardware offload and IPTV untouched.
+func (s *Store) ApplyManagementDeferred(cfg model.BridgePageConfig) (func() error, error) {
+	if cfg.Management.BridgeName != "br-lan" {
+		return nil, fmt.Errorf("管理网络必须挂载在 br-lan")
+	}
+	if _, err := s.PlanBridge(cfg); err != nil {
+		return nil, err
+	}
+	if s.mock {
+		s.mu.Lock()
+		s.mockBridge.Management = cfg.Management
+		s.mu.Unlock()
+		return nil, nil
+	}
+	if err := s.writeManagement(cfg); err != nil {
+		return nil, err
+	}
+	if err := s.runStep("uci", "commit", "network"); err != nil {
+		return nil, err
+	}
+	return func() error { return s.runStep("/etc/init.d/network", "reload") }, nil
 }

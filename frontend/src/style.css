@@ -42,16 +42,11 @@
   --dots: #364251;
   --primary: #0a7bff;
 }
-html {
-  overflow-y: scroll;
-  scrollbar-gutter: stable;
-}
-html:has(
-  [data-slot="dialog-content"].br-drawer,
-  [data-slot="dialog-content"].ml-drawer,
-  .home-drawer
-) {
-  overflow-y: hidden;
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
 }
 html body[data-scroll-locked] {
   margin-right: 0 !important;
@@ -95,7 +90,6 @@ pre {
 .ml-logo,
 .ml-icon,
 .ml-nav,
-.ml-cap,
 .ml-find,
 .ml-identity,
 .ml-kv,
@@ -125,13 +119,6 @@ pre {
   flex-shrink: 0;
   background: var(--primary);
   color: var(--color-primary-foreground);
-}
-.ml-cap {
-  gap: 7px;
-  border-left: 1px solid var(--line);
-  padding-left: 16px;
-  color: var(--blue);
-  font-weight: 600;
 }
 .ml-find {
   gap: 8px;
@@ -180,7 +167,6 @@ pre {
   background: var(--soft);
 }
 .ml-find:hover,
-button.ml-heading:hover,
 button.ml-identity:hover {
   color: var(--blue);
 }
@@ -203,16 +189,15 @@ button.ml-identity:hover {
 .ml-grid {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
-  min-height: calc(100dvh - 48px);
+  height: calc(100dvh - 48px);
+  overflow: hidden;
 }
 .ml-overview {
   grid-template-columns: 56px clamp(260px, 20vw, 288px) minmax(0, 1fr);
 }
 .ml-nav,
 .ml-aside {
-  height: calc(100dvh - 48px);
-  position: sticky;
-  top: 48px;
+  height: 100%;
   border-right: 1px solid var(--line);
 }
 .ml-nav {
@@ -361,6 +346,12 @@ button.ml-identity:hover {
 .ml-page,
 .ml-home {
   min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  overscroll-behavior: contain;
 }
 .ml-home {
   padding: 0;
@@ -399,13 +390,14 @@ button.ml-identity:hover {
 .ml-drawer[data-slot="dialog-content"] {
   inset: 0 0 0 auto;
   translate: none;
-  width: min(390px, 100vw);
+  width: min(390px, 100%);
   height: 100dvh;
   max-width: none;
   max-height: none;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   margin: 0;
   padding: 22px;
   border: none;
@@ -414,6 +406,16 @@ button.ml-identity:hover {
   background: var(--paper);
   color: var(--ink);
   box-shadow: var(--shadow);
+}
+.ml-drawer[data-slot="dialog-content"] > [data-slot="dialog-close"],
+.br-drawer[data-slot="dialog-content"] > [data-slot="dialog-close"] {
+  top: 22px;
+  right: 22px;
+}
+.ml-drawer, .br-drawer, .home-inspector, .ml-aside {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  overscroll-behavior: contain;
 }
 .ml-drawer[data-state="open"] {
   animation: ml-slide-in 0.16s ease-out;
@@ -426,6 +428,7 @@ button.ml-identity:hover {
 .ml-drawer [data-slot="dialog-title"] {
   border-bottom: 1px solid var(--line);
   padding-bottom: 14px;
+  padding-right: 28px;
   font-size: 17px;
 }
 .ml-list button {
@@ -498,7 +501,6 @@ button.ml-identity:hover {
   .ml-find span,
   .ml-find kbd,
   .ml-search-hint,
-  .ml-cap,
   .ml-status time {
     display: none;
   }
@@ -531,8 +533,12 @@ button.ml-identity:hover {
     gap: 12px;
   }
   .ml-drawer[data-slot="dialog-content"] {
-    width: 100vw;
+    width: 100%;
     padding: 16px;
+  }
+  .ml-drawer[data-slot="dialog-content"] > [data-slot="dialog-close"] {
+    top: 16px;
+    right: 16px;
   }
 }
 @media (max-width: 420px) {

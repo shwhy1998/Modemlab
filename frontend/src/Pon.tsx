@@ -15,10 +15,12 @@ import {
   Actions,
   api,
   Choices,
+  copyText,
   Field,
   modes,
   Resource,
   Rows,
+  scrollMainTop,
   useDevice,
   useSubTab,
 } from "./shared"
@@ -106,7 +108,8 @@ function Copyable({ value, label }: { value?: string; label: string }) {
         title={copied ? "已复制" : "复制" + label}
         aria-label={"复制" + label}
         onClick={() =>
-          navigator.clipboard?.writeText(value).then(() => {
+          copyText(value).then((ok) => {
+            if (!ok) return
             setCopied(true)
             setTimeout(() => setCopied(false), 1500)
           })
@@ -172,7 +175,7 @@ function PonWorkspace({
   detail?: PONDetail
   onRefresh: () => void
 }) {
-  const { o, busy, pending, confirm, notify, plan } = useDevice()
+  const { o, busy, pending, confirm, notify, saveConfig } = useDevice()
   const [section, setSection] = useSubTab<Section>("pon", ponSections, "auth")
   const [cfg, set] = useState(initial)
   const optical = cfg.mode === "gpon" || cfg.mode === "xgpon"
@@ -188,7 +191,7 @@ function PonWorkspace({
   const fac = detail?.factory
   const flows = detail?.flows || []
 
-  const preview = () => {
+  const save = () => {
     const config = Object.fromEntries(
       Object.entries(cfg).map(([key, value]) => [
         key,
@@ -205,7 +208,7 @@ function PonWorkspace({
       config.ctc_oui = ""
       config.onu_model = ""
     }
-    plan("pon", { config }, "光口认证")
+    saveConfig("pon", { config }, "光口认证")
   }
 
   const trigger = (
@@ -328,7 +331,7 @@ function PonWorkspace({
               aria-current={section === id ? "page" : undefined}
               onClick={() => {
                 setSection(id)
-                window.scrollTo({ top: 0, behavior: "instant" })
+                scrollMainTop()
               }}
             >
               <Icon size={16} />
@@ -770,7 +773,7 @@ function PonWorkspace({
           {dirty && (
             <div className="pon-dirty">
               <small>光口认证有未应用的变更</small>
-              <Actions reset={() => set(initial)} preview={preview} />
+              <Actions save={save} />
             </div>
           )}
         </div>

@@ -9,10 +9,10 @@ import {
   Settings2,
 } from "lucide-react"
 import { Shell, hasDraft, type Theme } from "./Shell"
-import { Context, api, errorText, type Auth } from "./shared"
+import { Context, api, errorText, scrollMainTop, type Auth, type Decision, invalidateConfig } from "./shared"
 import type { OverviewResponse, ApplyResponse } from "./types"
 import type { Point } from "./Traffic"
-import { Session, Review, Recovery, previewRows, type ReviewDecision } from "./Session"
+import { Session, Review, Recovery } from "./Session"
 import { Home } from "./Home"
 import { Pon } from "./Pon"
 import { Bridge } from "./Bridge"
@@ -30,6 +30,8 @@ const pages = [
   ["system", "系统维护", Settings2, Maintenance],
 ] as const
 const activePage = () => {
+  if (location.hash === "#bridge/mgmt") history.replaceState(null, "", "#system/mgmt")
+  if (location.hash === "#bridge/offload") history.replaceState(null, "", "#bridge/channels")
   const key = location.hash.slice(1).split("/")[0]
   return pages.find((p) => p[0] === key) || pages[0]
 }
@@ -58,7 +60,42 @@ function point(o: OverviewResponse): Point | null {
     }
   }
   if (!hasDown || !hasUp) return null
-  return { time: Date.now(), down, up }
+  const parsed = o.timestamp ? Date.parse(o.timestamp) : NaN
+  const time = Number.isFinite(parsed) ? parsed : Date.now()
+  return { time, down, up }
+}
+
+const SAMPLES_KEY = "modemlab_traffic_samples"
+
+function loadSamples(): Point[] {
+  try {
+    const raw = sessionStorage.getItem(SAMPLES_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const cutoff = Date.now() - 900000
+    return parsed.filter(
+      (p): p is Point =>
+        p &&
+        typeof p.time === "number" &&
+        Number.isFinite(p.time) &&
+        p.time > cutoff &&
+        typeof p.down === "number" &&
+        Number.isFinite(p.down) &&
+        typeof p.up === "number" &&
+        Number.isFinite(p.up),
+    )
+  } catch {
+    return []
+  }
+}
+
+function saveSamples(points: Point[]) {
+  try {
+    sessionStorage.setItem(SAMPLES_KEY, JSON.stringify(points))
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
 }
 
 function Dashboard({
@@ -74,13 +111,13 @@ function Dashboard({
 }) {
   const [[page, title, , Page], navigate] = useState(activePage)
   const [o, update] = useState<OverviewResponse>()
-  const [samples, append] = useState<Point[]>([])
+  const [samples, append] = useState<Point[]>(loadSamples)
   const [paused, pause] = useState(false)
   const [offline, connection] = useState("")
   const [busy, wait] = useState(false),
     locked = useRef(false)
   const [notice, notify] = useState("")
-  const [decision, confirm] = useState<ReviewDecision>()
+  const [decision, confirm] = useState<Decision>()
   const [epoch, reload] = useState(0)
   const [ip, redirect] = useState("")
   const [refresh, request] = useState(0)
@@ -90,6 +127,7 @@ function Dashboard({
   const frozen = useRef(false),
     gap = useRef(false)
   function refreshConfig() {
+    invalidateConfig()
     reload((v) => v + 1)
     redirect("")
     confirm(undefined)
@@ -114,7 +152,7 @@ function Dashboard({
             history.replaceState(null, "", targetHash)
             window.dispatchEvent(new Event("ml-route-accepted"))
             navigate(next)
-            window.scrollTo(0, 0)
+            scrollMainTop()
           },
         })
         return
@@ -122,7 +160,7 @@ function Dashboard({
       window.dispatchEvent(new Event("ml-route-accepted"))
       if (next[0] !== page) {
         navigate(next)
-        window.scrollTo(0, 0)
+        scrollMainTop()
       }
     }
     const leave = (event: BeforeUnloadEvent) => {
@@ -149,6 +187,53 @@ function Dashboard({
   useEffect(() => {
     const controller = new AbortController()
     let running = false
+    let syncingTraffic = false
+    function mergeServerSamples(incoming: Point[]) {
+      if (!incoming.length) return
+      append((points) => {
+        const latest = incoming[incoming.length - 1].time
+        const cutoff = latest - 900000
+        const byTime = new Map<number, Point>()
+        for (const p of points) {
+          if (p.time > cutoff && !p.gap) byTime.set(p.time, p)
+        }
+        for (const p of incoming) {
+          if (p.time > cutoff) byTime.set(p.time, { time: p.time, down: p.down, up: p.up })
+        }
+        const merged = Array.from(byTime.values()).sort((a, b) => a.time - b.time)
+        // Drop near-duplicate samples (< 800ms apart) so server history and live polls blend cleanly.
+        const deduped: Point[] = []
+        for (const p of merged) {
+          const prev = deduped[deduped.length - 1]
+          if (prev && p.time - prev.time < 800) {
+            deduped[deduped.length - 1] = p
+          } else {
+            deduped.push(p)
+          }
+        }
+        saveSamples(deduped)
+        return deduped
+      })
+    }
+    async function syncTraffic() {
+      if (syncingTraffic || frozen.current) return
+      syncingTraffic = true
+      try {
+        const res = await api<{ samples?: Point[] }>(
+          "traffic",
+          undefined,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        )
+        if (!controller.signal.aborted && Array.isArray(res.samples)) {
+          mergeServerSamples(res.samples)
+          gap.current = false
+        }
+      } catch {
+        // Non-fatal: overview polling continues and retries backfill on reconnect.
+      } finally {
+        syncingTraffic = false
+      }
+    }
     async function poll() {
       if (running) return
       running = true
@@ -173,12 +258,19 @@ function Dashboard({
           if (!next) {
             gap.current = true
           } else {
-            const sample = { ...next, gap: gap.current }
+            const hadGap = gap.current
             gap.current = false
-            append((points) => [
-              ...points.filter((p) => p.time > sample.time - 900000),
-              sample,
-            ])
+            append((points) => {
+              const last = points[points.length - 1]
+              if (last && next.time <= last.time) return points
+              const updated = [
+                ...points.filter((p) => p.time > next.time - 900000),
+                next,
+              ]
+              saveSamples(updated)
+              return updated
+            })
+            if (hadGap) void syncTraffic()
           }
         }
       } catch (e) {
@@ -189,10 +281,14 @@ function Dashboard({
         running = false
       }
     }
+    void syncTraffic()
     poll()
     const timer = setInterval(poll, 2000)
     const visibility = () => {
-      if (!document.hidden) poll()
+      if (!document.hidden) {
+        void syncTraffic()
+        poll()
+      }
     }
     document.addEventListener("visibilitychange", visibility)
     return () => {
@@ -215,45 +311,40 @@ function Dashboard({
       wait(false)
     }
   }, [])
-  function plan(path: string, payload: object, title: string) {
-    if (pending) return
-    execute(async () => {
-      const preview = await api<ApplyResponse>(path, {
+  function saveConfig(path: string, payload: object, title: string) {
+    if (pending || busy || o?.readonly || offline || locked.current) return
+    const run = async () => {
+      const result = await api<ApplyResponse>(path, {
         ...payload,
-        dry_run: true,
+        dry_run: false,
       })
-      const risk = path === "ports/phy" || path === "system/acl"
+      notify(result.summary)
+      if (!result.applied) return
+      generation.current++
+      if (result.rollback?.pending) {
+        token.current = result.rollback.token
+        update((prev) => prev && { ...prev, rollback: result.rollback })
+        const addr = result.new_management_ip
+        if (addr && addr !== location.hostname && !o?.mock_mode)
+          redirect(addr)
+      } else refreshConfig()
+      request((v) => v + 1)
+    }
+    if (path === "system/import") {
       confirm({
-        title: title + " · 变更预览",
-        detail: risk ? preview.summary + "。操作可能中断连接，请先确认有备用管理入口。" : preview.summary,
-        danger: risk,
-        rows: previewRows(path, payload, preview.planned_steps),
-        steps: preview.planned_steps,
-        run: async () => {
-          const result = await api<ApplyResponse>(path, {
-            ...payload,
-            dry_run: false,
-          })
-          notify(result.summary)
-          if (!result.applied) return
-          generation.current++
-          if (result.rollback?.pending) {
-            token.current = result.rollback.token
-            update((prev) => prev && { ...prev, rollback: result.rollback })
-            const addr = result.new_management_ip
-            if (addr && addr !== location.hostname && !o?.mock_mode)
-              redirect(addr)
-          } else refreshConfig()
-          request((v) => v + 1)
-        },
+        title,
+        detail: "导入备份将覆盖设备配置，管理地址可能改变。请确认备份来自可信设备。",
+        danger: true,
+        label: "恢复配置",
+        run,
       })
-    })
+    } else execute(run)
   }
-  function finish(action: "confirm" | "rollback") {
-    if (!o?.rollback?.pending || o.readonly) return
+  function retryRestore() {
+    if (o?.rollback?.phase !== "failed" || o.readonly) return
     const current = o.rollback.token
     execute(async () => {
-      const res = await api<{ message: string }>("apply/" + action, {
+      const res = await api<{ message: string }>("apply/retry", {
         token: current,
       })
       generation.current++
@@ -282,7 +373,7 @@ function Dashboard({
         pending,
         execute,
         confirm,
-        plan,
+        saveConfig,
         notify,
       }}
     >
@@ -315,7 +406,7 @@ function Dashboard({
             status={o.rollback}
             offline={!!offline}
             ip={ip}
-            finish={finish}
+            retry={retryRestore}
             busy={busy || readonly || !!offline}
           />
         )}

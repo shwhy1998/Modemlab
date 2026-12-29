@@ -35,17 +35,15 @@ function opticalReadings(pon: PONStatus) {
   }
 }
 
-function OpticalSummary({ open }: { open: () => void }) {
+function OpticalSummary() {
   const { o: { pon }, offline } = useDevice()
   const { registration, power, temperature } = opticalReadings(pon)
   return (
-    <button type="button" className="home-optical" onClick={open} aria-haspopup="dialog">
+    <div className="home-optical">
       <strong>{offline ? "上次读数" : "PON " + registration}</strong>
       <span>接收 <b>{power}</b></span>
       <span>模块温度 <b>{temperature}</b></span>
-      <ChevronRight size={15} aria-hidden="true" />
-      <span className="sr-only">查看光口详情</span>
-    </button>
+    </div>
   )
 }
 
@@ -102,79 +100,81 @@ function PortTable({
           <Switch size="sm" checked={linkedOnly} onCheckedChange={toggle} />
         </label>
       </div>
-      <table aria-label="物理端口">
-        <thead>
-          <tr>
-            {["端口", "状态", "协商速率", "关联业务", "下行", "上行"].map(
-              (h) => (
-                <th key={h}>
-                  {h}
-                  {(h === "下行" || h === "上行") && (
-                    <span className="ms-mobile">Mbps</span>
-                  )}
-                </th>
-              ),
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {ports
-            .filter(({ p }) => !linkedOnly || p?.up)
-            .map(({ name, p }) => {
-              const services = related(routes, name).map(label).join(" + ")
-              return (
-                <tr
-                  key={name}
-                  onClick={() => inspect(name)}
-                  className={p?.up ? "connected" : ""}
-                >
-                  <td>
-                    <button
-                      className="ms-jack"
-                      aria-label={name.toUpperCase() + " 详情"}
-                    >
-                      <svg
-                        width="18"
-                        height="16"
-                        viewBox="0 0 18 16"
-                        aria-hidden="true"
+      <div className="home-ports-scroll">
+        <table aria-label="物理端口">
+          <thead>
+            <tr>
+              {["端口", "状态", "协商速率", "关联业务", "下行", "上行"].map(
+                (h) => (
+                  <th key={h}>
+                    {h}
+                    {(h === "下行" || h === "上行") && (
+                      <span className="ms-mobile">Mbps</span>
+                    )}
+                  </th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {ports
+              .filter(({ p }) => !linkedOnly || p?.up)
+              .map(({ name, p }) => {
+                const services = related(routes, name).map(label).join(" + ")
+                return (
+                  <tr
+                    key={name}
+                    onClick={() => inspect(name)}
+                    className={p?.up ? "connected" : ""}
+                  >
+                    <td>
+                      <button
+                        className="ms-jack"
+                        aria-label={name.toUpperCase() + " 详情"}
                       >
-                        <rect
-                          x=".6"
-                          y=".6"
-                          width="16.8"
-                          height="14.8"
-                          rx="2.3"
-                          fill="currentColor"
-                          fillOpacity=".1"
-                          stroke="currentColor"
-                        />
-                        <path d="M3 3h12v7h-3v2H6v-2H3Z" fill="currentColor" />
-                        <path
-                          d="M5 3v3m2-3v3m2-3v3m2-3v3m2-3v3"
-                          stroke="var(--paper)"
-                          strokeWidth=".9"
-                        />
-                      </svg>
-                      {name.toUpperCase()}
-                    </button>
-                  </td>
-                  <td>{state(p)}</td>
-                  <td>
-                    {speed(p)}
-                    <span className="ms-duplex">{duplex(p)}</span>
-                    <span className="ms-mobile">
-                      {p?.up && services ? services : state(p)}
-                    </span>
-                  </td>
-                  <td title={services}>{services || "—"}</td>
-                  <Rate port={p} down />
-                  <Rate port={p} down={false} />
-                </tr>
-              )
-            })}
-        </tbody>
-      </table>
+                        <svg
+                          width="18"
+                          height="16"
+                          viewBox="0 0 18 16"
+                          aria-hidden="true"
+                        >
+                          <rect
+                            x=".6"
+                            y=".6"
+                            width="16.8"
+                            height="14.8"
+                            rx="2.3"
+                            fill="currentColor"
+                            fillOpacity=".1"
+                            stroke="currentColor"
+                          />
+                          <path d="M3 3h12v7h-3v2H6v-2H3Z" fill="currentColor" />
+                          <path
+                            d="M5 3v3m2-3v3m2-3v3m2-3v3m2-3v3"
+                            stroke="var(--paper)"
+                            strokeWidth=".9"
+                          />
+                        </svg>
+                        {name.toUpperCase()}
+                      </button>
+                    </td>
+                    <td>{state(p)}</td>
+                    <td>
+                      {speed(p)}
+                      <span className="ms-duplex">{duplex(p)}</span>
+                      <span className="ms-mobile">
+                        {p?.up && services ? services : state(p)}
+                      </span>
+                    </td>
+                    <td title={services}>{services || "—"}</td>
+                    <Rate port={p} down />
+                    <Rate port={p} down={false} />
+                  </tr>
+                )
+              })}
+          </tbody>
+        </table>
+      </div>
       {linkedOnly && !count && (
         <p className="my-4 text-center text-[var(--muted)]">
           {ports.some(({ p }) => p?.up == null)
@@ -337,7 +337,7 @@ export function Home({ samples }: { samples: Point[] }) {
   }, [])
   return (
     <div className="home" data-stale={offline || undefined}>
-      <OpticalSummary open={() => inspect("pon")} />
+      <OpticalSummary />
       <Topology cfg={cfg} inspect={inspect} />
       <Traffic samples={samples} />
       <PortTable routes={cfg?.bridges || []} inspect={inspect} />

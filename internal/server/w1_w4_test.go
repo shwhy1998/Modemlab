@@ -75,7 +75,7 @@ func TestTransactionalWriteAndMidFailureRollback(t *testing.T) {
 		t.Fatalf("expected /etc/config/pon restored on auto-rollback, got %q", string(gotPon))
 	}
 
-	// 2. Successful NTP write starts 60s rollback timer, then Confirm succeeds
+	// 2. A successful NTP write finishes and discards its snapshot immediately.
 	store.SetRunner(func(name string, args ...string) (string, error) {
 		return "", nil
 	})
@@ -87,15 +87,11 @@ func TestTransactionalWriteAndMidFailureRollback(t *testing.T) {
 	}
 	var res model.ApplyResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &res)
-	if !res.Applied || res.DryRun || res.Rollback == nil || !res.Rollback.Pending {
-		t.Fatalf("expected applied=true with pending rollback, got %+v", res)
+	if !res.Applied || res.DryRun || res.Rollback != nil || rb.Status() != nil {
+		t.Fatalf("expected completed NTP apply, got %+v", res)
 	}
-	// Confirm
-	confirmBody := fmt.Sprintf(`{"token":%q}`, res.Rollback.Token)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/apply/confirm", bytes.NewBufferString(confirmBody)))
-	if rec.Code != http.StatusOK || rb.Status() != nil {
-		t.Fatalf("expected confirm 200 and nil rollback status, got %d", rec.Code)
+	if entries, err := os.ReadDir(snapBase); err != nil || len(entries) != 0 {
+		t.Fatalf("unexpected snapshot after apply: %v, %v", entries, err)
 	}
 }
 
@@ -641,7 +637,9 @@ func TestDropbearSSHConfigAndEndpoints(t *testing.T) {
 		t.Fatalf("expected 200 applied:true, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	confirmWhenReady(t, rwSrv.rb, rwSrv.rb.Status().Token)
+	if rwSrv.rb.Status() != nil {
+		t.Fatal("successful SSH write left a pending transaction")
+	}
 	// Verify exact uci argument arrays and dropbear restart (and never sh -c)
 	wantSub := []string{
 		"uci set dropbear.main.enable=1",
@@ -878,7 +876,7 @@ func TestSSHRollbackAndBridgeDeferredReloadAndExportImportAndReset(t *testing.T)
 	}
 	var brRes model.ApplyResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &brRes)
-	if !brRes.Applied || brRes.NewManagementIP != "192.168.2.1" || brRes.Rollback == nil {
+	if !brRes.Applied || brRes.NewManagementIP != "192.168.2.1" || brRes.Rollback == nil || brRes.Rollback.Phase != "applying" {
 		t.Fatalf("unexpected bridge apply response: %+v", brRes)
 	}
 	select {
@@ -886,7 +884,7 @@ func TestSSHRollbackAndBridgeDeferredReloadAndExportImportAndReset(t *testing.T)
 	case <-time.After(1 * time.Second):
 		t.Fatalf("expected deferred network reload to execute")
 	}
-	confirmWhenReady(t, rb, brRes.Rollback.Token)
+	waitForReload(t, rb)
 
 	// 3. Export includes ssh; import dry_run=false applies transactionally & rolls back on failure
 	recExp := httptest.NewRecorder()
@@ -923,7 +921,10 @@ func TestSSHRollbackAndBridgeDeferredReloadAndExportImportAndReset(t *testing.T)
 	}
 	var impRes model.ApplyResponse
 	_ = json.Unmarshal(recImpOK.Body.Bytes(), &impRes)
-	confirmWhenReady(t, rb, impRes.Rollback.Token)
+	if impRes.Rollback == nil || impRes.Rollback.Phase != "applying" {
+		t.Fatalf("expected import reload in progress: %+v", impRes)
+	}
+	waitForReload(t, rb)
 
 	// 4. Factory reset: readonly 403, wrong confirm 400, valid RESET runs firstboot -y + reboot
 	roSrv, _ := newTestServer(false, true)

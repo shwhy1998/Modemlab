@@ -2,10 +2,8 @@ package config
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"modemlab/internal/model"
@@ -39,38 +37,6 @@ func (s *Store) GetPortPHYOverrides() map[string]model.PortPHYConfig {
 	return out
 }
 
-func cleanAccessACLCIDRs(cidrs []string) ([]string, error) {
-	cleaned := make([]string, 0, len(cidrs))
-	for _, raw := range cidrs {
-		t := strings.TrimSpace(raw)
-		if t == "" {
-			continue
-		}
-		if strings.Contains(t, "/") {
-			ip, ipNet, err := net.ParseCIDR(t)
-			if err != nil || ip.To4() == nil || len(ipNet.Mask) != net.IPv4len {
-				return nil, fmt.Errorf("无效的 IPv4 CIDR 网段：%q", t)
-			}
-			t = ipNet.String()
-		} else if ip := net.ParseIP(t); ip == nil || ip.To4() == nil {
-			return nil, fmt.Errorf("无效的 IPv4 地址：%q", t)
-		} else {
-			t = ip.To4().String() + "/32"
-		}
-		cleaned = append(cleaned, t)
-	}
-	return cleaned, nil
-}
-
-func parseTCPPort(raw string) (string, bool) {
-	raw = strings.TrimSpace(raw)
-	p, err := strconv.Atoi(raw)
-	if err != nil || p < 1 || p > 65535 {
-		return "", false
-	}
-	return strconv.Itoa(p), true
-}
-
 func ensureUCIConfigFile(path string) error {
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
@@ -90,26 +56,6 @@ func ensureUCIConfigFile(path string) error {
 	return f.Close()
 }
 
-// PlanAccessACL validates management ACL rules and returns planned UCI/nft steps.
-func (s *Store) PlanAccessACL(cfg model.AccessACLConfig) ([]string, error) {
-	cleaned, err := cleanAccessACLCIDRs(cfg.AllowedCIDRs)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Enabled && len(cleaned) == 0 {
-		return nil, fmt.Errorf("启用管理访问白名单时至少需要填写一条允许的 IP 或网段")
-	}
-	if cfg.Enabled && !cfg.ProtectWeb && !cfg.ProtectSSH {
-		return nil, fmt.Errorf("请至少选择一个受保护的服务（Web 控制台或 SSH）")
-	}
-	action := "原子移除 inet modemlab_acl"
-	if cfg.Enabled {
-		action = fmt.Sprintf("原子更新 inet modemlab_acl，允许来源 %s（Web %s，SSH %s）", strings.Join(cleaned, ", "), onOff(cfg.ProtectWeb), onOff(cfg.ProtectSSH))
-	}
-	return []string{action, "60 秒内确认后保存到 UCI，超时恢复原有规则"}, nil
-}
-
-// GetHardwareConfig returns saved cpufreq governor and LED night mode settings.
 func (s *Store) GetHardwareConfig() model.HardwareConfig {
 	s.mu.RLock()
 	cfg := s.mockHW
@@ -117,8 +63,12 @@ func (s *Store) GetHardwareConfig() model.HardwareConfig {
 	if s.mock {
 		return cfg
 	}
+	gov := uciGet("cpufreq.cpufreq.governor0", "")
+	if gov == "" {
+		gov = uciGet("cpufreq.global.governor", "schedutil")
+	}
 	return model.HardwareConfig{
-		Governor:     uciGet("cpufreq.global.governor", "schedutil"),
+		Governor:     gov,
 		LEDNightMode: uciGet("modemlab.hardware.led_night_mode", "0") == "1",
 	}
 }
@@ -132,12 +82,12 @@ func (s *Store) PlanHardware(cfg model.HardwareConfig) ([]string, error) {
 	var steps []string
 	if gov != "" {
 		steps = append(steps, fmt.Sprintf("echo %s > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor", gov))
-		steps = append(steps, fmt.Sprintf("uci set cpufreq.global.governor='%s' && uci commit cpufreq", gov))
+		steps = append(steps, fmt.Sprintf("uci set cpufreq.cpufreq.governor0='%s' && uci commit cpufreq", gov))
 	}
 	if cfg.LEDNightMode {
 		steps = append(steps, "开启面板熄灯模式（仅跳过名称含 LOS 的灯节点，关闭其余指示灯）")
 	} else {
-		steps = append(steps, "恢复面板指示灯默认触发策略")
+		steps = append(steps, "恢复面板指示灯默认触发策略（并恢复电源/PON 指示灯亮度）")
 	}
 	return steps, nil
 }
@@ -157,7 +107,10 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 	}
 	if gov != "" {
 		_ = os.WriteFile("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", []byte(gov), 0o644)
-		if err := s.runStep("uci", "set", "cpufreq.global.governor="+gov); err != nil {
+		if err := s.runStep("uci", "set", "cpufreq.cpufreq=settings"); err != nil {
+			return err
+		}
+		if err := s.runStep("uci", "set", "cpufreq.cpufreq.governor0="+gov); err != nil {
 			return err
 		}
 		if err := s.runStep("uci", "commit", "cpufreq"); err != nil {
@@ -168,7 +121,7 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 	if cfg.LEDNightMode {
 		nm = "1"
 	}
-	if err := ensureUCIConfigFile(s.aclPath); err != nil {
+	if err := ensureUCIConfigFile(s.configPath); err != nil {
 		return err
 	}
 	if err := s.runStep("uci", "set", "modemlab.hardware=hardware"); err != nil {
@@ -194,6 +147,42 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 	} else {
 		// 恢复 UCI 预设的 LED 触发策略（如 netdev / default-on）
 		_, _ = s.execCmd("/etc/init.d/led", "restart")
+		// /etc/config/system 未托管 power/pon 灯时，手动恢复其常亮状态
+		restoreUnmanagedLEDs("/sys/class/leds")
 	}
 	return nil
+}
+
+func restoreUnmanagedLEDs(ledsDir string) {
+	entries, err := os.ReadDir(ledsDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		lower := strings.ToLower(name)
+		if strings.Contains(lower, "los") {
+			continue
+		}
+		if !strings.Contains(lower, "power") && !strings.Contains(lower, "pon") {
+			continue
+		}
+		trigBytes, err := os.ReadFile(filepath.Join(ledsDir, name, "trigger"))
+		if err == nil {
+			active := ""
+			for _, tok := range strings.Fields(string(trigBytes)) {
+				if strings.HasPrefix(tok, "[") && strings.HasSuffix(tok, "]") {
+					active = strings.Trim(tok, "[]")
+					break
+				}
+			}
+			if active != "" && active != "none" {
+				continue
+			}
+		}
+		brightBytes, err := os.ReadFile(filepath.Join(ledsDir, name, "brightness"))
+		if err != nil || strings.TrimSpace(string(brightBytes)) == "0" {
+			_ = os.WriteFile(filepath.Join(ledsDir, name, "brightness"), []byte("1"), 0o644)
+		}
+	}
 }

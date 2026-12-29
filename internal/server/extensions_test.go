@@ -50,7 +50,9 @@ func TestExtensionsEndpoints(t *testing.T) {
 		t.Fatalf("POST /api/v1/ports/phy status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	confirmExtension(t, srv, rec)
+	if srv.rb.Status() != nil {
+		t.Fatal("PHY still pending")
+	}
 	// 3. POST /api/v1/system/ppu-selftest
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/system/ppu-selftest", nil))
@@ -62,26 +64,7 @@ func TestExtensionsEndpoints(t *testing.T) {
 		t.Fatalf("unexpected selftest result: %+v err=%v", st, err)
 	}
 
-	// 4. GET & POST /api/v1/system/acl
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/system/acl", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/system/acl status=%d", rec.Code)
-	}
-	aclBody, _ := json.Marshal(map[string]any{
-		"config":  model.AccessACLConfig{Enabled: true, AllowedCIDRs: []string{"192.168.1.0/24"}, ProtectWeb: true, ProtectSSH: true},
-		"dry_run": false,
-	})
-	aclReq := httptest.NewRequest(http.MethodPost, "/api/v1/system/acl", bytes.NewReader(aclBody))
-	aclReq.RemoteAddr = "192.168.1.10:54321"
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, aclReq)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST /api/v1/system/acl status=%d body=%s", rec.Code, rec.Body.String())
-	}
-
-	confirmExtension(t, srv, rec)
-	// 5. GET & POST /api/v1/system/hardware
+	// 4. GET & POST /api/v1/system/hardware
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/system/hardware", nil))
 	if rec.Code != http.StatusOK {
@@ -101,48 +84,4 @@ func TestExtensionsEndpoints(t *testing.T) {
 		t.Fatalf("POST /api/v1/system/hardware status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 6. ACL anti-lockout guard: non-matching LAN client IP must be rejected with 400
-	lockoutBody, _ := json.Marshal(map[string]any{
-		"config":  model.AccessACLConfig{Enabled: true, AllowedCIDRs: []string{"192.168.2.0/24"}, ProtectWeb: true, ProtectSSH: true},
-		"dry_run": false,
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/system/acl", bytes.NewReader(lockoutBody))
-	req.RemoteAddr = "192.168.1.99:54321"
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 anti-lockout rejection for non-matching client IP, got %d body=%s", rec.Code, rec.Body.String())
-	}
-
-	// 7. ACL IPv6 CIDR must be rejected (nft ruleset uses IPv4-only ip saddr)
-	ipv6Body, _ := json.Marshal(map[string]any{
-		"config":  model.AccessACLConfig{Enabled: true, AllowedCIDRs: []string{"fe80::/10"}, ProtectWeb: true, ProtectSSH: false},
-		"dry_run": true,
-	})
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/system/acl", bytes.NewReader(ipv6Body)))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for IPv6 CIDR in ACL, got %d body=%s", rec.Code, rec.Body.String())
-	}
-
-	// 8. Malicious Host header port must not be injected into nftables rules
-	injReq := httptest.NewRequest(http.MethodPost, "/api/v1/system/acl", bytes.NewReader(aclBody))
-	injReq.RemoteAddr = "192.168.1.10:54321"
-	injReq.Host = "192.168.1.1:8080 } accept; #"
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, injReq)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected malicious Host port to be safely ignored, got %d body=%s", rec.Code, rec.Body.String())
-	}
-}
-
-func confirmExtension(t *testing.T, srv *Server, rec *httptest.ResponseRecorder) {
-	t.Helper()
-	var res model.ApplyResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || res.Rollback == nil || res.Rollback.Phase != "ready" || res.Rollback.RemainingSec != 60 {
-		t.Fatalf("missing 60s confirmation: %s", rec.Body.String())
-	}
-	if err := srv.rb.Confirm(res.Rollback.Token); err != nil {
-		t.Fatal(err)
-	}
 }

@@ -19,7 +19,7 @@ import (
 	"modemlab/internal/server"
 )
 
-const appVersion = "0.3.1"
+var appVersion = "0.3.2"
 
 func autoDetectWebDir() string {
 	assets := filepath.Join("web", "dist")
@@ -63,14 +63,9 @@ func main() {
 	sampleCtx, stopSampling := context.WithCancel(context.Background())
 	defer stopSampling()
 	go col.RunHistory(sampleCtx)
+	go col.RunTraffic(sampleCtx)
 	store := config.NewStore(*mockMode)
 	rb := apply.NewManager(*mockMode, *readOnly)
-	if !*mockMode && !*readOnly {
-		if err := store.InitACL(*listenAddr); err != nil {
-			log.Fatalf("管理白名单初始化失败: %v", err)
-		}
-		rb.SetACLSync(store.SyncSSHACL)
-	}
 	srv := server.New(col, store, rb, *mockMode, *readOnly)
 	if !*noAuth {
 		pass := *authPass

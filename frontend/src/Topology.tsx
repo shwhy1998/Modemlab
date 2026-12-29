@@ -5,169 +5,121 @@ import { useDevice, modes } from "./shared"
 
 function Fiber() {
   const uid = useId()
+  const paint = (name: string) => `url(#${uid}-${name})`
   return (
     <svg viewBox="0 0 80 80" aria-hidden="true">
       <defs>
-        <linearGradient id={uid + "tpFiber"} x2="0" y2="1">
-          <stop stopColor="#f1f4fc" />
-          <stop offset=".35" stopColor="#fff" />
-          <stop offset=".85" stopColor="#cad7e7" />
-          <stop offset="1" stopColor="#98adc4" />
+        <linearGradient id={uid + "-ceramic"} x2="0" y2="1">
+          <stop stopColor="#99adc5" />
+          <stop offset=".27" stopColor="#fff" />
+          <stop offset=".54" stopColor="#eff6ff" />
+          <stop offset="1" stopColor="#849cb7" />
         </linearGradient>
-        <linearGradient id={uid + "tpGreen"} x2=".25" y2="1">
-          <stop stopColor="#50e3bc" />
-          <stop offset=".46" stopColor="#18c396" />
-          <stop offset="1" stopColor="#0ca580" />
+        <linearGradient id={uid + "-boot"} x2="0" y2="1">
+          <stop stopColor="#0d8b5e" />
+          <stop offset=".26" stopColor="#59e7a2" />
+          <stop offset=".65" stopColor="#13b874" />
+          <stop offset="1" stopColor="#056345" />
+        </linearGradient>
+        <linearGradient id={uid + "-body"} x2=".2" y2="1">
+          <stop stopColor="#39e69e" />
+          <stop offset=".6" stopColor="#0fbc7b" />
+          <stop offset="1" stopColor="#049161" />
         </linearGradient>
       </defs>
       <g transform="rotate(-27 40 40)" strokeLinejoin="round">
-        <rect
-          x="1"
-          y="36"
-          width="26"
-          height="9"
-          rx="4.5"
-          fill={"url(#" + uid + "tpFiber)"}
-          stroke="#c0cfe1"
-        />
-        <path d="M10 35L28 31V50L10 46Z" fill={"url(#" + uid + "tpGreen)"} />
-        <path
-          d="M12 35V46M16 34V47M20 33V48M24 32V49"
-          stroke="#0d9878"
-          strokeWidth="1.6"
-        />
-        <path fill="#b7c8da" d="M52 30H67V51H52Z" />
-        <rect
-          x="62"
-          y="36"
-          width="15"
-          height="9"
-          rx="3"
-          fill={"url(#" + uid + "tpFiber)"}
-          stroke="#acbfd3"
-        />
-        <ellipse
-          cx="76"
-          cy="40.5"
-          rx="2.3"
-          ry="4.4"
-          fill="#dbe6f0"
-          stroke="#a3b7cd"
-        />
-        <path d="M26 29H56L64 23V49L56 56H26Z" fill="#088668" />
-        <path d="M26 29L34 23H64L56 29Z" fill="#69e4bd" />
-        <rect
-          x="26"
-          y="29"
-          width="30"
-          height="27"
-          rx="1.5"
-          fill={"url(#" + uid + "tpGreen)"}
-        />
-        <path d="M27 31H55M27 53H55" stroke="#96f6cf" opacity=".8" />
-        <path
-          d="M34 34V49M38 34V49M42 34V49M46 34V49"
-          stroke="#079677"
-          strokeWidth="1.9"
-        />
-        <path d="M35 25V20H49V25" fill="#23b68b" />
-        <path d="M56 38H61V46H56" fill="#06674f" />
+        <rect x="1" y="36.5" width="18" height="8" rx="4" fill={paint("ceramic")} stroke="#91a5ba" />
+        <path d="M10 35.5 30 29V52L10 45.5Q7 40.5 10 35.5Z" fill={paint("boot")} stroke="#07805a" />
+        {[12, 16.5, 21].map((x, i) => (
+          <g key={x} transform={`translate(${x} 40.5) scale(1 ${1 + i * .24})`}>
+            <path d="M1-5.5Q-1.8 0 1 5.5" fill="none" stroke="#02704d" strokeWidth="2" />
+            <path d="M2-5.5Q0 0 2 5.5" fill="none" stroke="#7bffc1" strokeOpacity=".7" />
+          </g>
+        ))}
+        <path d="M25 29 33 23H62L54 29Z" fill="#79f5b9" stroke="#17af76" />
+        <path d="M33 26V22L38 19H54V23L49 26Z" fill="#0b9964" />
+        <path d="M33 22 38 19H54L49 22Z" fill="#74f5b9" />
+        <path d="M33 22H49V26H33Z" fill="#33d68c" />
+        <rect x="25" y="29" width="29" height="29" rx="1" fill={paint("body")} stroke="#02895a" />
+        <path d="M26 30H53M27 55H52" stroke="#9affcd" strokeWidth="1.3" />
+        <path d="M25 53H54V57H25Z" fill="#027e57" opacity=".6" />
+        <path d="M29 33H47L50 36V50H29Z" fill="#079961" />
+        {[32, 36.5, 41, 45.5].map((x) => (
+          <g key={x}>
+            <rect x={x} y="35" width="2.4" height="13" rx="1" fill="#28cc88" />
+            <path d={`M${x} 48V35`} stroke="#8afbc2" />
+          </g>
+        ))}
+        <path d="M54 29 62 23V51L54 58Z" fill="#006244" stroke="#006244" />
+        <path d="M56 30 61 26V49L56 54Z" fill="#003f35" />
+        <path d="M57 32 63 27H68V48L62 53H57Z" fill="#c1d2e3" stroke="#748ca2" />
+        <path d="M57 32H62L68 27H63Z" fill="#f5faff" />
+        <path d="M57 46H62V53H57Z" fill="#90a7bf" />
+        <path d="M62 32 68 27V48L62 53Z" fill="#738da6" />
+        <ellipse cx="65" cy="40" rx="3" ry="7" fill="#344e67" />
+        <path d="M65 35H76V45H65Q61 40 65 35Z" fill={paint("ceramic")} stroke="#859db7" />
+        <ellipse cx="76" cy="40" rx="2.6" ry="5" fill="#f7fbff" stroke="#90a5bf" />
+        <ellipse cx="76" cy="40" rx=".9" ry="1.6" fill="#567492" />
       </g>
     </svg>
   )
 }
+
 function Jack() {
   const uid = useId()
+  const paint = (name: string) => `url(#${uid}-${name})`
   return (
     <svg viewBox="0 0 80 80" aria-hidden="true">
       <defs>
-        <linearGradient id={uid + "tpCable"} x1="0" y1="0" x2="0" y2="1">
-          <stop stopColor="#6eb4ff" />
-          <stop offset=".45" stopColor="#2f82eb" />
-          <stop offset="1" stopColor="#1b59b5" />
+        <linearGradient id={uid + "-jacket"} x2="0" y2="1">
+          <stop stopColor="#2875d2" />
+          <stop offset=".22" stopColor="#64bdff" />
+          <stop offset=".5" stopColor="#2681ef" />
+          <stop offset=".89" stopColor="#1252bf" />
+          <stop offset="1" stopColor="#163f91" />
         </linearGradient>
-        <linearGradient id={uid + "tpBoot"} x1="0" y1="0" x2="0" y2="1">
-          <stop stopColor="#85c0ff" />
-          <stop offset=".35" stopColor="#3c8ef2" />
-          <stop offset=".85" stopColor="#246bd1" />
-          <stop offset="1" stopColor="#194f9e" />
+        <linearGradient id={uid + "-shell"} x2=".12" y2="1">
+          <stop stopColor="#f5fbff" />
+          <stop offset=".26" stopColor="#daeafa" />
+          <stop offset=".76" stopColor="#aac3dc" />
+          <stop offset="1" stopColor="#7895b3" />
         </linearGradient>
-        <linearGradient id={uid + "tpShell"} x1="0" y1="0" x2="0" y2="1">
-          <stop stopColor="#f8fbff" />
-          <stop offset=".42" stopColor="#dce7f5" />
-          <stop offset=".82" stopColor="#b9cbe0" />
-          <stop offset="1" stopColor="#93aac6" />
-        </linearGradient>
-        <linearGradient id={uid + "tpGold"} x1="0" y1="0" x2="1" y2="0">
-          <stop stopColor="#f3c96b" />
-          <stop offset=".55" stopColor="#dfa43a" />
-          <stop offset="1" stopColor="#b87c1e" />
+        <linearGradient id={uid + "-core"} x2="0" y2="1">
+          <stop stopColor="#5a7799" />
+          <stop offset=".4" stopColor="#b2d2ee" />
+          <stop offset="1" stopColor="#50739a" />
         </linearGradient>
       </defs>
-      <g transform="rotate(-27 40 40)" strokeLinejoin="round">
-        <rect
-          x="56"
-          y="36.5"
-          width="22"
-          height="9"
-          rx="4.5"
-          fill={"url(#" + uid + "tpCable)"}
-        />
-        <path
-          d="M42 30H54Q58 30 61 35L66 36.5V45.5L61 47Q58 52 54 52H42Z"
-          fill={"url(#" + uid + "tpBoot)"}
-        />
-        <path
-          d="M47 33V49M51 33.5V48.5M55 34.5V47.5"
-          stroke="#1952a6"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          opacity=".75"
-        />
-        <path
-          d="M17 29L27 22.5H40.5Q43 22.5 43.5 24.5L42 26.5H28.5L22 30Z"
-          fill="#eaf2fb"
-          stroke="#9ab1cb"
-          strokeWidth="1"
-        />
-        <rect
-          x="10"
-          y="29"
-          width="33"
-          height="24"
-          rx="2.5"
-          fill={"url(#" + uid + "tpShell)"}
-          stroke="#8ea6c2"
-          strokeWidth="1.1"
-        />
-        <path d="M12 31.2H41" stroke="#ffffff" strokeWidth="1.4" opacity=".85" />
-        <path d="M12 50.8H41" stroke="#7d96b4" strokeWidth="1.2" opacity=".55" />
-        <rect
-          x="22"
-          y="33.5"
-          width="17"
-          height="15"
-          rx="1.5"
-          fill="#9ab2cc"
-          opacity=".45"
-        />
-        <path
-          d="M24 36.5H37M24 39.5H37M24 42.5H37M24 45.5H37"
-          stroke="#5c7fa6"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-          opacity=".75"
-        />
-        <g fill={"url(#" + uid + "tpGold)"}>
-          <rect x="10.8" y="32" width="9" height="1.6" rx=".6" />
-          <rect x="10.8" y="34.6" width="9" height="1.6" rx=".6" />
-          <rect x="10.8" y="37.2" width="9" height="1.6" rx=".6" />
-          <rect x="10.8" y="39.8" width="9" height="1.6" rx=".6" />
-          <rect x="10.8" y="42.4" width="9" height="1.6" rx=".6" />
-          <rect x="10.8" y="45" width="9" height="1.6" rx=".6" />
-          <rect x="10.8" y="47.6" width="9" height="1.6" rx=".6" />
-        </g>
-        <path d="M10.5 30.5V51.5" stroke="#c8d8ea" strokeWidth="1" />
+      <g transform="rotate(-27 40 40)" strokeLinejoin="round" strokeLinecap="round">
+        {/* Cable and tapered strain relief */}
+        <rect x="52" y="36" width="27" height="12" rx="6" fill={paint("jacket")} />
+        <path d="M43 30H50C55 30 57 34 64 34H66V50H64C57 50 55 54 50 54H43Z"
+          fill={paint("jacket")} stroke="#1958a9" strokeWidth=".8" />
+        {[53, 57, 61].map((x, i) => (
+          <g key={x} transform={`translate(${x} 42) scale(1 ${1 - i * .14})`}>
+            <path d="M0-9Q2 0 0 9" stroke="#104896" strokeWidth="2" fill="none" />
+            <path d="M1-9Q3 0 1 9" stroke="#81cbff" fill="none" />
+          </g>
+        ))}
+        <path d="M34 30 39 27H49L45 30Z" fill="#88cfff" />
+        <path d="M45 30 49 27Q53 40 49 53L45 56Z" fill="#124692" />
+        <rect x="33" y="30" width="13" height="26" rx="2" fill={paint("jacket")} stroke="#1658ad" />
+        <path d="M36 32H44" stroke="#9ad8ff" />
+        {/* Moulded side wall, cable stop and crimp recess */}
+        <path d="M3 33 8 29H38L33 33Z" fill="#ecf8ff" stroke="#9ab5ce" />
+        <path d="M3 33H35V55H12L10 53H3Z" fill={paint("shell")} stroke="#7794b2" />
+        <path d="M9 37H18L23 35H34V51H23L18 48H9Z" fill={paint("core")} />
+        <path d="M33 38H24L19 40H10M33 47H24L19 46H10" stroke="#ebf7ff" strokeOpacity=".72" fill="none" />
+        <path d="M6 36V50M9 35V51M14 51H20" stroke="#7998b8" fill="none" />
+        <path d="M4 34H34M4 52H10L12 54H34" stroke="#f6fdff" fill="none" />
+        <rect x="24" y="35" width="6" height="16" rx="1.2" fill="#c8e2fa" fillOpacity=".65" stroke="#f1fbff" />
+        <path d="M26 37V49" stroke="#7598ba" />
+        <path d="M15 34H21L15 52H10Z" fill="#fff" opacity=".34" />
+        {/* Flexible latch, viewed from the side opposite the contact face */}
+        <path d="M8 31V28L14 25V22H20V24L36 18H41L40 21L21 28H16L13 31Z"
+          fill={paint("shell")} stroke="#7994b0" />
+        <path d="M9 28 15 25V22H20M21 24 36 18H41" stroke="#f3fbff" fill="none" />
+        <path d="M12 30 16 27H21L39 20" stroke="#7796b4" fill="none" />
       </g>
     </svg>
   )

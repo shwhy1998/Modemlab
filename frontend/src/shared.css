@@ -216,11 +216,15 @@ dd {
   max-width: 100%;
   scrollbar-width: thin;
 }
+/* Every column shares one axis, including sticky headers. */
+table :is(th, td) {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .scroll > table {
   width: 100%;
   border-collapse: collapse;
   white-space: nowrap;
-  text-align: left;
   font-size: 13px;
 }
 .scroll :is(th, td) {
@@ -277,7 +281,9 @@ dd {
   background: var(--bar);
   display: grid;
   place-items: center;
-  min-height: 100dvh;
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
   padding: 16px;
 }
 .ml-login > section {
@@ -319,32 +325,9 @@ dd {
 .ml-login [role="alert"] {
   overflow-wrap: anywhere;
 }
-.ml-preview-values {
-  border-block: 1px solid var(--line);
-}
-.ml-preview-values > div {
-  padding-block: 8px;
-}
-.ml-preview-values dt {
-  flex: none;
-}
-.ml-preview-values dd {
-  min-width: 0;
-  font-weight: 500;
-}
-.ml-preview-steps summary {
-  width: fit-content;
-  color: var(--blue);
-  cursor: pointer;
-  font-size: 13px;
-}
-.ml-preview-steps pre {
-  margin-top: 10px;
-  scrollbar-width: thin;
-}
 section.ml-recovery {
   position: sticky;
-  top: 48px;
+  top: 0;
   z-index: 17;
   display: grid;
   gap: 8px;
@@ -367,17 +350,9 @@ section.ml-recovery {
 .ml-recovery-status h2 {
   font-size: 14px;
 }
-.ml-recovery-status strong {
-  color: var(--warn);
-  font-size: 14px;
-  margin-right: 4px;
-}
 .ml-recovery-row > .flex {
   margin-left: auto;
   flex-wrap: wrap;
-}
-.ml-recovery progress {
-  display: block;
 }
 @media (max-width: 520px) {
   section.ml-recovery {
@@ -401,6 +376,9 @@ section.ml-recovery {
 .ml-page:has(.ml-pane) {
   padding: 0;
   gap: 0;
+  height: 100%;
+  overflow: hidden;
+  display: block;
 }
 .ml-page:has(.ml-pane) > h1 {
   display: none;
@@ -408,16 +386,17 @@ section.ml-recovery {
 .ml-pane {
   display: grid;
   grid-template-columns: clamp(260px, 20vw, 288px) minmax(0, 1fr);
-  min-height: calc(100dvh - 48px);
+  height: 100%;
+  min-height: 0;
   min-width: 0;
+  overflow: hidden;
   color: var(--ink);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .ml-pane-side {
-  position: sticky;
-  top: 48px;
-  height: calc(100dvh - 48px);
+  position: static;
+  height: 100%;
   border-right: 1px solid var(--line);
   background: color-mix(in srgb, var(--rail) 55%, var(--paper));
   padding: 20px 14px 16px;
@@ -426,6 +405,8 @@ section.ml-recovery {
   gap: 16px;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  overscroll-behavior: contain;
 }
 .ml-pane-head {
   padding: 0 10px 14px;
@@ -570,6 +551,12 @@ section.ml-recovery {
 }
 .ml-pane-main {
   min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+  overscroll-behavior: contain;
   padding: 28px clamp(28px, 4.5vw, 56px) 44px;
   background: var(--paper);
 }
@@ -777,13 +764,20 @@ section.ml-recovery {
   text-align: right;
 }
 @media (max-width: 960px) {
+  .ml-page:has(.ml-pane) {
+    overflow-y: auto;
+    display: grid;
+  }
   .ml-pane {
     grid-template-columns: minmax(0, 1fr);
+    height: auto;
     min-height: 0;
+    overflow: visible;
   }
   .ml-pane-side {
     position: static;
     height: auto;
+    overflow: visible;
     border-right: 0;
     border-bottom: 1px solid var(--line);
     padding: 16px 20px;
@@ -837,6 +831,8 @@ section.ml-recovery {
     padding: 6px 10px;
   }
   .ml-pane-main {
+    height: auto;
+    overflow: visible;
     padding: 20px;
   }
 }

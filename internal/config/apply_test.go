@@ -72,7 +72,7 @@ func TestApplyPON(t *testing.T) {
 	for _, want := range []string{
 		"uci set pon.main.mode=gpon",
 		"uci set pon.main.loid=10000001",
-		"uci set pon.main.ploam_password=testploam",
+		"uci set pon.main.registration_id=testploam",
 		"uci set network.pon_dev.macaddr=00:11:22:33:44:66",
 		"uci commit network",
 		"uci commit pon",
@@ -81,6 +81,9 @@ func TestApplyPON(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing expected cmd %q in:\n%s", want, joined)
 		}
+	}
+	if strings.Contains(joined, "ploam_password") {
+		t.Fatalf("must not write unsupported pon.main.ploam_password:\n%s", joined)
 	}
 	if strings.Contains(joined, "loid_password") {
 		t.Fatalf("empty loid_password should not be written:\n%s", joined)
@@ -369,5 +372,59 @@ func TestPlanBridgeMultiPortAndConflict(t *testing.T) {
 		},
 	}); err == nil || !strings.Contains(err.Error(), "光口入站冲突") {
 		t.Fatalf("expected PON inbound conflict error, got: %v", err)
+	}
+}
+
+func TestManagementOnlyWritesLAN(t *testing.T) {
+	cfg := NewStore(true).GetBridge(model.PPUStatus{})
+	st := NewStore(false)
+	var cmds []string
+	st.SetRunner(func(name string, args ...string) (string, error) {
+		cmds = append(cmds, name+" "+strings.Join(args, " "))
+		return "", nil
+	})
+	reload, err := st.ApplyManagementDeferred(cfg)
+	if err != nil || reload == nil {
+		t.Fatalf("management: %v", err)
+	}
+	want := []string{"uci set network.lan.device=br-lan", "uci set network.lan.ipaddr=192.168.1.1", "uci set network.lan.netmask=255.255.255.0", "uci delete network.lan.gateway", "uci commit network"}
+	if strings.Join(cmds, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("unexpected writes: %v", cmds)
+	}
+	if err := reload(); err != nil || len(cmds) != 6 || cmds[5] != "/etc/init.d/network reload" {
+		t.Fatalf("reload %v: %v", err, cmds)
+	}
+	cfg.Management.BridgeName = "br-iptv"
+	if _, err := st.ApplyManagementDeferred(cfg); err == nil || len(cmds) != 6 {
+		t.Fatal("invalid bridge accepted")
+	}
+}
+
+func TestRunPONAction(t *testing.T) {
+	st := NewStore(false)
+	var cmds []string
+	st.SetRunner(func(name string, args ...string) (string, error) {
+		cmds = append(cmds, name+" "+strings.Join(args, " "))
+		return "", nil
+	})
+	cases := []struct {
+		action string
+		want   string
+	}{
+		{"register", "/usr/sbin/zte-ponctl reregister"},
+		{"calibrate", "/usr/sbin/zte-ponctl recalibrate"},
+		{"reinit", "/usr/sbin/zte-ponctl reinit"},
+	}
+	for i, tc := range cases {
+		msg, err := st.RunPONAction(tc.action)
+		if err != nil || msg == "" {
+			t.Fatalf("RunPONAction(%q) failed: msg=%q err=%v", tc.action, msg, err)
+		}
+		if cmds[i] != tc.want {
+			t.Fatalf("RunPONAction(%q) ran %q, want %q", tc.action, cmds[i], tc.want)
+		}
+	}
+	if _, err := st.RunPONAction("unknown"); err == nil {
+		t.Fatal("expected error for unsupported PON action")
 	}
 }

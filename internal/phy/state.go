@@ -13,9 +13,10 @@ type State struct {
 }
 
 type Link struct {
-	Auto, AutoKnown bool
-	Speed           int
-	Duplex          string
+	Auto, AutoKnown  bool
+	Speed            int
+	Duplex           string
+	PauseUnsupported bool
 }
 
 type Energy struct {
@@ -42,7 +43,14 @@ func flag(raw, key string) (bool, bool) {
 }
 
 func Read(run func(string, ...string) (string, error), name string) State {
-	return State{ReadLink(run, name), ReadEnergy(run, name), ReadFlow(run, name)}
+	link := ReadLink(run, name)
+	energy := ReadEnergy(run, name)
+	flow := ReadFlow(run, name)
+	if link.PauseUnsupported {
+		flow.PauseKnown = false
+		flow.RX, flow.TX = false, false
+	}
+	return State{link, energy, flow}
 }
 
 // Use targeted reads during writes so checking a single option does not
@@ -53,6 +61,7 @@ func ReadLink(run func(string, ...string) (string, error), name string) Link {
 		s.Auto, s.AutoKnown = flag(raw, "Auto-negotiation")
 		s.Duplex = field(raw, "Duplex")
 		s.Speed, _ = strconv.Atoi(strings.TrimSuffix(field(raw, "Speed"), "mb/s"))
+		s.PauseUnsupported = field(raw, "Supported pause frame use") == "no"
 	}
 	return s
 }
@@ -61,6 +70,24 @@ func ReadEnergy(run func(string, ...string) (string, error), name string) Energy
 	var s Energy
 	if raw, err := run("ethtool", "--show-eee", name); err == nil {
 		fields := strings.Fields(field(raw, "EEE status"))
+		if len(fields) == 0 {
+			// ZWRT ethtool omits the "EEE status:" label and emits status directly after "EEE settings for <dev>:".
+			sawHeader := false
+			for _, line := range strings.Split(raw, "\n") {
+				t := strings.TrimSpace(line)
+				if t == "" {
+					continue
+				}
+				if !sawHeader {
+					if strings.HasPrefix(strings.ToLower(t), "eee settings for ") {
+						sawHeader = true
+					}
+					continue
+				}
+				fields = strings.Fields(strings.ToLower(t))
+				break
+			}
+		}
 		if len(fields) == 0 {
 			return s
 		}

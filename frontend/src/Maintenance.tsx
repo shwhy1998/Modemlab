@@ -3,6 +3,7 @@ import {
   Archive,
   Download,
   FileUp,
+  Globe,
   HardDrive,
   Power,
   RotateCcw,
@@ -16,14 +17,17 @@ import {
   Field,
   Resource,
   Toggle,
+  scrollMainTop,
   useDevice,
   useSubTab,
 } from "./shared"
 import { hasDraft } from "./Shell"
-import type { HardwareStatus, NTPConfig } from "./types"
+import { useBridgeSave } from "./Bridge"
+import { validateManagement } from "./bridgeRules"
+import type { BridgePageConfig, HardwareStatus, ManagementConfig, NTPConfig } from "./types"
 import "./settings.css"
 
-const maintTabs = ["update", "backup", "hardware", "power"] as const
+const maintTabs = ["mgmt", "update", "backup", "hardware", "power"] as const
 type MaintTab = (typeof maintTabs)[number]
 
 type Validation = {
@@ -254,7 +258,7 @@ function UpdateBlock({ firmware = false }: { firmware?: boolean }) {
 }
 
 function TimeSyncBlock({ cfg }: { cfg: NTPConfig }) {
-  const { o, plan } = useDevice()
+  const { o, saveConfig } = useDevice()
   const original = cfg.servers?.join(" ") || ""
   const [text, edit] = useState(original),
     [enabled, toggle] = useState(cfg.enabled)
@@ -279,19 +283,15 @@ function TimeSyncBlock({ cfg }: { cfg: NTPConfig }) {
         value={text}
         disabled={!enabled}
         onChange={(e) => edit(e.target.value)}
-        placeholder="主路由 IP 或域名，多个地址用空格分隔"
+        placeholder="局域网 NTP 服务器 IP，多个地址用空格分隔"
       />
       {dirty && (
         <div className="ml-pane-dirty">
           <small>时间同步有未应用的变更</small>
           <Actions
             disabled={enabled && !servers.length}
-            reset={() => {
-              edit(original)
-              toggle(cfg.enabled)
-            }}
-            preview={() =>
-              plan("system/ntp", { config: { enabled, servers } }, "时间同步")
+            save={() =>
+              saveConfig("system/ntp", { config: { enabled, servers } }, "时间同步")
             }
           />
         </div>
@@ -301,14 +301,14 @@ function TimeSyncBlock({ cfg }: { cfg: NTPConfig }) {
 }
 
 function BackupBlock() {
-  const { busy, pending, plan, notify } = useDevice()
+  const { busy, pending, saveConfig, notify } = useDevice()
   const [file, set] = useState<File>()
-  async function preview() {
+  async function save() {
     if (!file) return
     try {
       const bundle = JSON.parse(await file.text())
       if (!bundle?.pon || !bundle?.bridge) throw Error()
-      plan("system/import", { bundle }, "恢复设备配置")
+      saveConfig("system/import", { bundle }, "恢复设备配置")
     } catch {
       notify("无法读取配置，请选择 Modemlab 导出的 JSON 文件")
     }
@@ -326,7 +326,7 @@ function BackupBlock() {
       </div>
       <small>
         备份包含光口认证凭据、桥接与管理地址、NTP 和 SSH 配置，请妥善保管。
-        管理白名单、PHY 参数和硬件设置不在备份范围内。
+        PHY 参数和硬件设置不在备份范围内。
       </small>
       <div className="grid gap-3">
         <Picker
@@ -346,8 +346,8 @@ function BackupBlock() {
             >
               移除文件
             </Button>
-            <Button onClick={preview} disabled={!file || pending || busy}>
-              预览恢复
+            <Button onClick={save} disabled={!file || pending || busy}>
+              恢复配置
             </Button>
           </div>
         )}
@@ -356,8 +356,38 @@ function BackupBlock() {
   )
 }
 
+function IndicatorRow({ led }: { led: HardwareStatus["leds"][number] }) {
+  const { o, offline } = useDevice()
+  const id = led.name.split(":").pop()?.toLowerCase() ?? ""
+  const lan = /^lan[1-4]$/.test(id)
+  const label = lan ? id.toUpperCase()
+    : id === "power" ? "电源"
+    : id === "pon" ? "PON"
+    : led.label || led.name
+  // netdev blinks on traffic, so instantaneous brightness cannot indicate carrier.
+  const active = lan
+    ? offline ? undefined : o.ports?.find((port) => port.name === id)?.up
+    : led.brightness > 0
+  const status = active == null ? "未知"
+    : lan ? (active ? "已连接" : "未连接")
+    : active ? "点亮" : "熄灭"
+
+  return (
+    <tr>
+      <td>{label}</td>
+      <td><code>{led.name}</code></td>
+      <td><code>{led.trigger}</code></td>
+      <td>
+        <span className={active ? "ml-pill-ok" : "ml-pill-muted"}>
+          {status}
+        </span>
+      </td>
+    </tr>
+  )
+}
+
 function HardwarePane({ initial }: { initial: HardwareStatus }) {
-  const { plan } = useDevice()
+  const { saveConfig } = useDevice()
   const [gov, setGov] = useState(initial.cpufreq.governor || "schedutil")
   const [night, setNight] = useState(!!initial.led_night_mode)
   const dirty =
@@ -426,24 +456,7 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
               </thead>
               <tbody>
                 {initial.leds.map((led) => (
-                  <tr key={led.name}>
-                    <td>{led.label}</td>
-                    <td>
-                      <code>{led.name}</code>
-                    </td>
-                    <td>
-                      <code>{led.trigger}</code>
-                    </td>
-                    <td>
-                      <span
-                        className={
-                          led.brightness > 0 ? "ml-pill-ok" : "ml-pill-muted"
-                        }
-                      >
-                        {led.brightness > 0 ? "点亮" : "熄灭"}
-                      </span>
-                    </td>
-                  </tr>
+                  <IndicatorRow key={led.name} led={led} />
                 ))}
               </tbody>
             </table>
@@ -504,12 +517,8 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
         <div className="ml-pane-dirty">
           <small>硬件与电源配置有未应用的变更</small>
           <Actions
-            reset={() => {
-              setGov(initial.cpufreq.governor || "schedutil")
-              setNight(!!initial.led_night_mode)
-            }}
-            preview={() =>
-              plan(
+            save={() =>
+              saveConfig(
                 "system/hardware",
                 { config: { governor: gov, led_night_mode: night } },
                 "硬件与电源",
@@ -522,9 +531,67 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
   )
 }
 
+function ManagementNetwork({ initial }: { initial: BridgePageConfig }) {
+  const { save, reading } = useBridgeSave()
+  const [draft, set] = useState<Partial<ManagementConfig>>({})
+  const management = { ...initial.management, ...draft }
+  const dirty = Object.entries(draft).some(
+    ([key, value]) => (initial.management[key as keyof ManagementConfig] || "") !== value,
+  )
+  const config = { ...initial, bridges: initial.bridges || [], management }
+  const error = validateManagement(config)
+
+  return (
+    <div className="ml-pane-content ml-pane-form" data-ml-dirty={dirty || undefined}>
+      <header className="ml-pane-title">
+        <div>
+          <h2>管理网络</h2>
+          <small>
+            管理地址固定在 br-lan，已禁用 DHCP 和 RA。修改 IP 后请使用新地址访问控制台。
+          </small>
+        </div>
+      </header>
+      <section className="ml-pane-group first">
+        <h3>静态管理地址</h3>
+        <div className="grid gap-3">
+          <Field
+            label="管理 IP 地址"
+            value={management.ip_addr}
+            onChange={(e) => set({ ...draft, ip_addr: e.target.value.trim() })}
+          />
+          <Field
+            label="子网掩码"
+            value={management.netmask}
+            onChange={(e) => set({ ...draft, netmask: e.target.value.trim() })}
+          />
+          <Field
+            label="默认网关（可选）"
+            placeholder="同网段管理和 NTP 校时可留空"
+            value={management.gateway || ""}
+            onChange={(e) => set({ ...draft, gateway: e.target.value.trim() })}
+          />
+        </div>
+      </section>
+      {dirty && (
+        <div className="ml-pane-dirty">
+          {error ? (
+            <p role="alert" className="warning mr-auto">{error}</p>
+          ) : (
+            <small>管理网络有未应用的变更</small>
+          )}
+          <Actions
+            disabled={!!error || reading}
+            save={() => save("管理网络", { management })}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Maintenance() {
   const { o, busy, pending, confirm, notify } = useDevice()
-  const [tab, setTab] = useSubTab<MaintTab>("system", maintTabs, "update")
+  const [tab, setTab] = useSubTab<MaintTab>("system", maintTabs, "mgmt")
   function switchTab(next: MaintTab) {
     if (next === tab) return
     if (hasDraft()) {
@@ -536,13 +603,13 @@ export function Maintenance() {
         local: true,
         run: async () => {
           setTab(next)
-          window.scrollTo({ top: 0, behavior: "instant" })
+          scrollMainTop()
         },
       })
       return
     }
     setTab(next)
-    window.scrollTo({ top: 0, behavior: "instant" })
+    scrollMainTop()
   }
   const power = (reset: boolean) =>
     confirm({
@@ -577,6 +644,15 @@ export function Maintenance() {
         </div>
 
         <nav className="ml-pane-nav">
+          <button
+            type="button"
+            className="ml-pane-item"
+            aria-current={tab === "mgmt" ? "page" : undefined}
+            onClick={() => switchTab("mgmt")}
+          >
+            <Globe size={16} />
+            <span>管理网络</span>
+          </button>
           <button
             type="button"
             className="ml-pane-item"
@@ -638,6 +714,12 @@ export function Maintenance() {
       </aside>
 
       <div className="ml-pane-main">
+        {tab === "mgmt" && (
+          <Resource<BridgePageConfig> path="bridge">
+            {(cfg) => <ManagementNetwork initial={cfg} />}
+          </Resource>
+        )}
+
         {tab === "update" && (
           <div className="ml-pane-content">
             <header className="ml-pane-title">

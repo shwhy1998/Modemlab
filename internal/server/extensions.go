@@ -1,8 +1,6 @@
 package server
 
 import (
-	"fmt"
-	"net"
 	"net/http"
 	"strings"
 
@@ -36,62 +34,6 @@ func (s *Server) handlePPUSelftest(w http.ResponseWriter, r *http.Request) {
 	}
 	res := s.col.RunPPUSelftest()
 	writeJSON(w, http.StatusOK, res)
-}
-
-func clientIPMatchesACL(remoteAddr string, cidrs []string) (string, bool) {
-	host := remoteAddr
-	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
-		host = h
-	}
-	ip := net.ParseIP(strings.TrimSpace(host))
-	if ip == nil {
-		return host, false
-	}
-	if ip.IsLoopback() {
-		return host, true
-	}
-	for _, raw := range cidrs {
-		t := strings.TrimSpace(raw)
-		if t == "" {
-			continue
-		}
-		if !strings.Contains(t, "/") {
-			t += "/32"
-		}
-		if _, netCIDR, err := net.ParseCIDR(t); err == nil && netCIDR.Contains(ip) {
-			return host, true
-		}
-	}
-	return host, false
-}
-
-func (s *Server) handleAccessACL(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		cfg, err := s.store.GetAccessACL()
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, cfg)
-	case http.MethodPost:
-		var req struct {
-			Config model.AccessACLConfig `json:"config"`
-			DryRun *bool                 `json:"dry_run"`
-		}
-		if !decodeJSON(w, r, &req) {
-			return
-		}
-		if req.Config.Enabled && req.Config.ProtectWeb {
-			if clientIP, ok := clientIPMatchesACL(r.RemoteAddr, req.Config.AllowedCIDRs); !ok {
-				writeErr(w, http.StatusBadRequest, fmt.Sprintf("防锁死保护：当前访问来源 %s 不在白名单内，请先加入后再启用", clientIP))
-				return
-			}
-		}
-		s.runtimeChange(w, req.DryRun, "管理访问白名单", func() (config.RuntimeChange, error) { return s.store.PrepareACL(req.Config) })
-	default:
-		writeErr(w, http.StatusMethodNotAllowed, "仅支持 GET / POST")
-	}
 }
 
 func (s *Server) handleHardware(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +96,7 @@ func (s *Server) runtimeChange(w http.ResponseWriter, dry *bool, scope string, p
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, model.ApplyResponse{DryRun: true, Summary: "预览" + scope + "变更，应用后请在 60 秒内确认连通", PlannedSteps: ch.Steps})
+		writeJSON(w, http.StatusOK, model.ApplyResponse{DryRun: true, Summary: "预览" + scope + "变更", PlannedSteps: ch.Steps})
 		return
 	}
 	if s.readOnly {
@@ -165,11 +107,6 @@ func (s *Server) runtimeChange(w http.ResponseWriter, dry *bool, scope string, p
 	st, err := s.rb.BeginRuntime(scope, func() error {
 		if ch.Undo != nil {
 			return ch.Undo()
-		}
-		return nil
-	}, func() error {
-		if ch.Commit != nil {
-			return ch.Commit()
 		}
 		return nil
 	})
@@ -200,5 +137,5 @@ func (s *Server) runtimeChange(w http.ResponseWriter, dry *bool, scope string, p
 	if !s.finishApply(w, st) {
 		return
 	}
-	writeJSON(w, http.StatusOK, model.ApplyResponse{Applied: true, Summary: scope + "已应用，请在 60 秒内确认连通", PlannedSteps: ch.Steps, Rollback: st})
+	writeJSON(w, http.StatusOK, model.ApplyResponse{Applied: true, Summary: scope + "已应用", PlannedSteps: ch.Steps})
 }

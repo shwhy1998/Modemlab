@@ -195,7 +195,6 @@
 .dg-table-wrap > table {
   width: 100%;
   border-collapse: collapse;
-  text-align: left;
 }
 .dg-table-wrap th {
   position: sticky;
@@ -221,10 +220,6 @@
 }
 .dg-table-wrap tbody tr:hover td {
   background: color-mix(in srgb, var(--soft) 45%, transparent);
-}
-.dg-table-wrap .dg-num,
-.dg-table-wrap .dg-numeric :is(td, th):not(:first-child) {
-  text-align: right;
 }
 .dg-table-wrap td:is(.dg-num, .dg-id),
 .dg-table-wrap .dg-numeric td:not(:first-child) {

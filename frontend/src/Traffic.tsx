@@ -23,8 +23,77 @@ function continuousRuns(points: Point[]) {
   }
   return runs
 }
+const RANGE_KEY = "modemlab_traffic_range"
+const RANGES = [1, 5, 15] as const
+type Range = (typeof RANGES)[number]
+
+function readRange(): Range {
+  try {
+    const saved = Number(localStorage.getItem(RANGE_KEY))
+    if (saved === 1 || saved === 5 || saved === 15) return saved
+  } catch {
+    // Ignore storage failures in restricted browser modes.
+  }
+  return 5
+}
+
+const clampY = (y: number) => Math.max(0, Math.min(200, y))
+
+// Fritsch-Carlson monotone cubic Hermite spline (curveMonotoneX):
+// produces smooth UniFi-like curves without overshooting below 0 or above peak.
+function smoothPath(pts: [number, number][]) {
+  const n = pts.length
+  if (n === 0) return ""
+  const fmt = (v: number) => Math.round(v * 100) / 100
+  if (n === 1) return `M${fmt(pts[0][0])} ${fmt(pts[0][1])}`
+  if (n === 2) {
+    const [x0, y0] = pts[0]
+    const [x1, y1] = pts[1]
+    const mx = (x0 + x1) / 2
+    return `M${fmt(x0)} ${fmt(y0)} C${fmt(mx)} ${fmt(y0)} ${fmt(mx)} ${fmt(y1)} ${fmt(x1)} ${fmt(y1)}`
+  }
+
+  const dx: number[] = new Array(n - 1)
+  const d: number[] = new Array(n - 1)
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = pts[i + 1][0] - pts[i][0]
+    d[i] = dx[i] > 0 ? (pts[i + 1][1] - pts[i][1]) / dx[i] : 0
+  }
+
+  const m: number[] = new Array(n)
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1] * d[i] <= 0) {
+      m[i] = 0
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1]
+      const w2 = dx[i] + 2 * dx[i - 1]
+      m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    }
+  }
+
+  const endSlope = (h0: number, h1: number, s0: number, s1: number) => {
+    const s = h0 + h1 > 0 ? ((2 * h0 + h1) * s0 - h0 * s1) / (h0 + h1) : 0
+    if (s * s0 <= 0) return 0
+    if (s0 * s1 <= 0 && Math.abs(s) > Math.abs(3 * s0)) return 3 * s0
+    return s
+  }
+  m[0] = endSlope(dx[0], dx[1], d[0], d[1])
+  m[n - 1] = endSlope(dx[n - 2], dx[n - 3], d[n - 2], d[n - 3])
+
+  let out = `M${fmt(pts[0][0])} ${fmt(pts[0][1])}`
+  for (let i = 0; i < n - 1; i++) {
+    const step = dx[i] / 3
+    const c1x = pts[i][0] + step
+    const c1y = clampY(pts[i][1] + m[i] * step)
+    const c2x = pts[i + 1][0] - step
+    const c2y = clampY(pts[i + 1][1] - m[i + 1] * step)
+    out += ` C${fmt(c1x)} ${fmt(c1y)} ${fmt(c2x)} ${fmt(c2y)} ${fmt(pts[i + 1][0])} ${fmt(pts[i + 1][1])}`
+  }
+  return out
+}
+
 export function Traffic({ samples }: { samples: Point[] }) {
-  const [range, setRange] = useState(5)
+  const [range, setRange] = useState<Range>(readRange)
   const [hover, setHover] = useState<number>()
   const live = samples.at(-1)
   if (!live)
@@ -75,7 +144,7 @@ export function Traffic({ samples }: { samples: Point[] }) {
           </span>
         </div>
         <div className="traffic-range" role="group" aria-label="带宽时间窗">
-          {[1, 5, 15].map((r) => (
+          {RANGES.map((r) => (
             <button
               key={r}
               type="button"
@@ -83,6 +152,11 @@ export function Traffic({ samples }: { samples: Point[] }) {
               onClick={() => {
                 setRange(r)
                 setHover(undefined)
+                try {
+                  localStorage.setItem(RANGE_KEY, String(r))
+                } catch {
+                  // Ignore storage failures in restricted browser modes.
+                }
               }}
             >
               {r} 分钟
@@ -99,7 +173,11 @@ export function Traffic({ samples }: { samples: Point[] }) {
         }}
       >
         {[100, 75, 50, 25, 0].map((v) => (
-          <div key={v} className="traffic-grid" style={{ top: 100 - v + "%" }}>
+          <div
+            key={v}
+            className={v === 0 ? "traffic-grid baseline" : "traffic-grid"}
+            style={{ top: 100 - v + "%" }}
+          >
             <span>{(top * v) / 100}</span>
           </div>
         ))}
@@ -111,22 +189,19 @@ export function Traffic({ samples }: { samples: Point[] }) {
         >
           {(["down", "up"] as const).map((key) => (
             <g key={key} className={"traffic-" + key}>
-              <linearGradient id={"traffic-" + key} x2="0" y2="1">
-                <stop stopColor="currentColor" stopOpacity=".18" />
-                <stop offset="1" stopColor="currentColor" stopOpacity=".015" />
+              <linearGradient id={"traffic-" + key} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="currentColor" stopOpacity=".24" />
+                <stop offset="55%" stopColor="currentColor" stopOpacity=".07" />
+                <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
               </linearGradient>
               {runs.map((run, index) => {
-                const left = x(run[0]) * 1000,
-                  right = x(run[run.length - 1]) * 1000
-                const path = run
-                  .map(
-                    (point, i) =>
-                      (i ? "L" : "M") +
-                      x(point) * 1000 +
-                      " " +
-                      (200 - (point[key] * 200) / top),
-                  )
-                  .join(" ")
+                const coords: [number, number][] = run.map((point) => [
+                  x(point) * 1000,
+                  clampY(200 - (point[key] * 200) / top),
+                ])
+                const left = coords[0][0]
+                const right = coords[coords.length - 1][0]
+                const path = smoothPath(coords)
                 if (run.length === 1)
                   return (
                     <path
@@ -148,8 +223,9 @@ export function Traffic({ samples }: { samples: Point[] }) {
                       d={path}
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.55"
+                      strokeWidth="1.9"
                       vectorEffect="non-scaling-stroke"
+                      strokeLinecap="round"
                       strokeLinejoin="round"
                     />
                   </g>

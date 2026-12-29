@@ -32,7 +32,7 @@ type Store struct {
 	sysfsDir           string
 	authKeysPath       string
 	sysupgradeConfPath string
-	aclPath, webPort   string
+	configPath         string
 
 	mu         sync.RWMutex
 	mockPON    model.PONConfig
@@ -40,7 +40,6 @@ type Store struct {
 	mockNTP    model.NTPConfig
 	mockSSH    model.SSHConfig
 	mockPHY    map[string]model.PortPHYConfig
-	mockACL    model.AccessACLConfig
 	mockHW     model.HardwareConfig
 }
 
@@ -52,7 +51,7 @@ func NewStore(mock bool) *Store {
 		sysfsDir:           "/sys/module/npu_pon/parameters",
 		authKeysPath:       "/etc/dropbear/authorized_keys",
 		sysupgradeConfPath: "/etc/sysupgrade.conf",
-		aclPath:            "/etc/config/modemlab",
+		configPath:         "/etc/config/modemlab",
 		mockPON: model.PONConfig{
 			Mode:            "10gepon_asym",
 			OperatorID:      "CTC",
@@ -117,12 +116,6 @@ func NewStore(mock bool) *Store {
 			AuthorizedKeys:   []string{},
 		},
 		mockPHY: map[string]model.PortPHYConfig{},
-		mockACL: model.AccessACLConfig{
-			Enabled:      false,
-			AllowedCIDRs: []string{"192.168.1.0/24"},
-			ProtectWeb:   true,
-			ProtectSSH:   true,
-		},
 		mockHW: model.HardwareConfig{
 			Governor:     "schedutil",
 			LEDNightMode: false,
@@ -143,7 +136,7 @@ func (s *Store) GetPON() model.PONConfig {
 		LOID:             uciGet("pon.main.loid", ""),
 		LOIDPassword:     uciGet("pon.main.loid_password", ""),
 		SerialNumber:     uciGet("pon.main.serial_number", ""),
-		PLOAMPass:        uciGet("pon.main.ploam_password", ""),
+		PLOAMPass:        firstNonEmptyUCI("pon.main.registration_id", "pon.main.regid", "pon.main.ploam_password"),
 		PONMAC:           readRealPONMAC(),
 		EPONAuthMode:     uciGet("pon.main.epon_auth_mode", ""),
 		CTCOUI:           uciGet("pon.main.ctc_oui", ""),
@@ -274,7 +267,6 @@ func (s *Store) readRealBridge() model.BridgePageConfig {
 		IPAddr:     uciGet("network.lan.ipaddr", "192.168.1.1"),
 		Netmask:    uciGet("network.lan.netmask", "255.255.255.0"),
 		Gateway:    uciGet("network.lan.gateway", ""),
-		DNS:        uciGet("network.lan.dns", ""),
 	}
 	out, err := runUCI("show", "network")
 	if err != nil {
@@ -594,7 +586,7 @@ func (s *Store) PlanPON(cfg model.PONConfig) ([]string, error) {
 	}
 	appendOpt("serial_number", cfg.SerialNumber)
 	if cfg.PLOAMPass != "" && isGPON {
-		steps = append(steps, "uci set pon.main.ploam_password='***'")
+		steps = append(steps, "uci set pon.main.registration_id='***'")
 	}
 	if !isGPON {
 		appendOpt("epon_auth_mode", cfg.EPONAuthMode)
@@ -643,17 +635,6 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 	if cfg.Management.Gateway != "" && !isValidIPv4(cfg.Management.Gateway) {
 		return nil, fmt.Errorf("管理网关 IP 格式非法：%q", cfg.Management.Gateway)
 	}
-	if dns := strings.TrimSpace(cfg.Management.DNS); dns != "" {
-		if hasUnsafeChars(dns) {
-			return nil, fmt.Errorf("管理 DNS 包含非法字符：%q", cfg.Management.DNS)
-		}
-		for _, tok := range strings.Fields(dns) {
-			if !isValidIPv4(tok) {
-				return nil, fmt.Errorf("管理 DNS 格式非法：%q", tok)
-			}
-		}
-	}
-
 	var steps []string
 	seenBridges := make(map[string]bool, len(cfg.Bridges))
 	usedPONEndpoints := make(map[string]string, len(cfg.Bridges))
@@ -779,8 +760,8 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 		fmt.Sprintf("echo %s > /sys/module/npu_pon/parameters/l2br_gpon_untagged", gponFlag),
 	)
 	steps = append(steps,
-		fmt.Sprintf("管理入口: %s %s/%s", cfg.Management.BridgeName, cfg.Management.IPAddr, cfg.Management.Netmask),
-		"写入快照并启动 60 秒防断联回滚计时器",
+		fmt.Sprintf("管理网络: %s %s/%s", cfg.Management.BridgeName, cfg.Management.IPAddr, cfg.Management.Netmask),
+		"备份当前配置，写入或重载失败时恢复",
 	)
 	return steps, nil
 }
@@ -1217,6 +1198,15 @@ func uciGet(key, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+func firstNonEmptyUCI(keys ...string) string {
+	for _, k := range keys {
+		if v := uciGet(k, ""); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func runUCI(args ...string) (string, error) {

@@ -28,14 +28,6 @@ export function validateManagement({
     return "子网掩码应为连续的 /1 至 /32"
   if (m.gateway?.trim() && !validIp(m.gateway.trim()))
     return "管理网关须为有效的 IPv4 地址"
-  if (
-    m.dns?.trim() &&
-    !m.dns
-      .trim()
-      .split(/\s+/)
-      .every((tok) => validIp(tok))
-  )
-    return "管理 DNS 须为有效的 IPv4 地址（多个以空格分隔）"
   return ""
 }
 

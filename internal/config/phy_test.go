@@ -105,6 +105,17 @@ func TestPHYRealFormats(t *testing.T) {
 	if err != nil || len(ch.Steps) != 1 || !strings.Contains(ch.Steps[0], "autoneg off") {
 		t.Fatal(ch.Steps, err)
 	}
+
+	// Real F7005TV3 lan1 npu driver reports "Supported pause frame use: No".
+	s1, d1 := newTestPHY("lan1")
+	d1.link = "Speed: 2500Mb/s\nDuplex: Full\nAuto-negotiation: on\n\tSupported pause frame use: No"
+	st1 := phy.Read(s1.execCmd, d1.name)
+	if !st1.PauseUnsupported || st1.PauseKnown {
+		t.Fatalf("expected lan1 pause unsupported, got %+v", st1)
+	}
+	if _, err := s1.PreparePHY(model.PortPHYConfig{Name: "lan1", AutoNeg: true, Pause: true}); err == nil || !strings.Contains(err.Error(), "不支持流控") {
+		t.Fatalf("expected unsupported pause error, got %v", err)
+	}
 }
 
 func TestPHYPartialWrites(t *testing.T) {

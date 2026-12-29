@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { KeyRound, Lock, LogOut, ShieldCheck, Terminal } from "lucide-react"
+import { KeyRound, LogOut, ShieldCheck, Terminal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Actions,
@@ -8,14 +8,15 @@ import {
   Field,
   Resource,
   Toggle,
+  scrollMainTop,
   useDevice,
   useSubTab,
 } from "./shared"
 import { hasDraft } from "./Shell"
-import type { AccessACLConfig, SSHConfig } from "./types"
+import type { SSHConfig } from "./types"
 import "./settings.css"
 
-const securityTabs = ["account", "ssh", "acl"] as const
+const securityTabs = ["account", "ssh"] as const
 type SecurityTab = (typeof securityTabs)[number]
 
 const ifaceChoices = { lan: "仅管理网桥 (lan)", all: "全部接口" }
@@ -213,7 +214,7 @@ function AccountPane() {
 }
 
 function SshPane({ initial }: { initial: SSHConfig }) {
-  const { plan } = useDevice()
+  const { saveConfig } = useDevice()
   const [cfg, set] = useState<SSHConfig>({
     ...initial,
     interface: initial.interface || "lan",
@@ -358,143 +359,11 @@ function SshPane({ initial }: { initial: SSHConfig }) {
           <small>SSH 访问有未应用的变更</small>
           <Actions
             disabled={locked || badPort}
-            reset={() => {
-              set({
-                ...initial,
-                interface: initial.interface || "lan",
-                idle_timeout: initial.idle_timeout ?? 0,
-                gateway_ports: !!initial.gateway_ports,
-              })
-              edit(original)
-            }}
-            preview={() =>
-              plan(
+            save={() =>
+              saveConfig(
                 "system/ssh",
                 { config: { ...cfg, authorized_keys: keys } },
                 "SSH 访问",
-              )
-            }
-          />
-        </div>
-      )}
-    </div>
-  )
-}
-
-function isValidIPv4OrCIDR(entry: string) {
-  const m = entry.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/)
-  if (!m) return false
-  for (let i = 1; i <= 4; i++) {
-    if (Number(m[i]) > 255) return false
-  }
-  if (m[5] !== undefined && Number(m[5]) > 32) return false
-  return true
-}
-
-function ACLPane({ initial }: { initial: AccessACLConfig }) {
-  const { plan } = useDevice()
-  const [cfg, set] = useState(initial)
-  const originalRaw = (initial.allowed_cidrs || []).join("\n")
-  const [raw, setRaw] = useState(originalRaw)
-  const cidrs = raw
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  const badCIDR = cidrs.find((c) => !isValidIPv4OrCIDR(c))
-  const dirty =
-    raw !== originalRaw ||
-    cfg.enabled !== initial.enabled ||
-    cfg.protect_web !== initial.protect_web ||
-    cfg.protect_ssh !== initial.protect_ssh
-  const invalid =
-    !!badCIDR ||
-    (cfg.enabled && (cidrs.length === 0 || (!cfg.protect_web && !cfg.protect_ssh)))
-
-  return (
-    <div className="ml-pane-content ml-pane-form" data-ml-dirty={dirty || undefined}>
-      <header className="ml-pane-title">
-        <div>
-          <h2>管理访问控制 (nftables)</h2>
-          <small>
-            按来源 IPv4 / CIDR 限制控制台与 SSH 访问。确认后保存，控制台启动时会重新加载已保存的规则。
-          </small>
-        </div>
-        <span className={initial.enabled ? "ml-pill-ok" : "ml-pill-muted"}>
-          {initial.enabled ? "已配置启用" : "未启用"}
-        </span>
-      </header>
-
-      <section className="ml-pane-group first">
-        <h3>白名单规则</h3>
-        <Toggle
-          label="启用管理面来源白名单"
-          hint="开启后仅下方允许的 IP / 网段可连接受保护的管理端口"
-          value={cfg.enabled}
-          set={(enabled) => set({ ...cfg, enabled })}
-        />
-        <Toggle
-          label="保护 Web 控制台 (80 / 443)"
-          value={cfg.protect_web}
-          set={(protect_web) => set({ ...cfg, protect_web })}
-        />
-        <Toggle
-          label="保护 SSH 服务"
-          value={cfg.protect_ssh}
-          set={(protect_ssh) => set({ ...cfg, protect_ssh })}
-        />
-        <div className="grid gap-2 pt-1">
-          <div className="ml-pane-group-head">
-            <span className="text-[13px]">允许的 IPv4 地址或 CIDR 网段</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                if (!cidrs.includes("192.168.1.0/24")) {
-                  setRaw((prev) =>
-                    prev.trim() ? prev.trim() + "\n192.168.1.0/24" : "192.168.1.0/24",
-                  )
-                }
-              }}
-            >
-              填入 192.168.1.0/24
-            </Button>
-          </div>
-          <textarea
-            rows={4}
-            spellCheck={false}
-            value={raw}
-            placeholder={"每行一条，例如：\n192.168.1.0/24\n192.168.18.10/32"}
-            onChange={(e) => setRaw(e.target.value)}
-          />
-          <small>
-            请确认你当前操作设备的 IP 位于白名单内，避免误锁管理入口。
-          </small>
-        </div>
-        {badCIDR ? (
-          <small role="alert" className="warning">
-            网段格式无效：{badCIDR}（应为合法 IPv4 或 CIDR，如 192.168.1.0/24）
-          </small>
-        ) : invalid ? (
-          <small role="alert" className="warning">
-            启用白名单时请至少填写一条有效网段并勾选一个受保护服务。
-          </small>
-        ) : null}
-      </section>
-
-      {dirty && (
-        <div className="ml-pane-dirty">
-          <small>管理访问控制有未应用的变更</small>
-          <Actions
-            disabled={invalid}
-            reset={() => {
-              set(initial)
-              setRaw(originalRaw)
-            }}
-            preview={() =>
-              plan(
-                "system/acl",
-                { config: { ...cfg, allowed_cidrs: cidrs } },
-                "管理访问控制",
               )
             }
           />
@@ -518,13 +387,13 @@ export function Security() {
         local: true,
         run: async () => {
           setTab(next)
-          window.scrollTo({ top: 0, behavior: "instant" })
+          scrollMainTop()
         },
       })
       return
     }
     setTab(next)
-    window.scrollTo({ top: 0, behavior: "instant" })
+    scrollMainTop()
   }
 
   return (
@@ -536,7 +405,7 @@ export function Security() {
             <span className={auth.empty_password ? "ml-pane-warn" : "ml-pane-ok"}>
               {auth.empty_password ? "管理员密码为空" : "密码已保护"}
             </span>
-            <span className="ml-pane-sub">root · Dropbear · nftables</span>
+            <span className="ml-pane-sub">root · Dropbear</span>
           </div>
         </div>
 
@@ -559,15 +428,6 @@ export function Security() {
             <Terminal size={16} />
             <span>SSH 访问</span>
           </button>
-          <button
-            type="button"
-            className="ml-pane-item"
-            aria-current={tab === "acl" ? "page" : undefined}
-            onClick={() => switchTab("acl")}
-          >
-            <Lock size={16} />
-            <span>管理访问控制</span>
-          </button>
         </nav>
       </aside>
 
@@ -576,11 +436,6 @@ export function Security() {
         {tab === "ssh" && (
           <Resource<SSHConfig> path="system/ssh">
             {(cfg) => <SshPane initial={cfg} />}
-          </Resource>
-        )}
-        {tab === "acl" && (
-          <Resource<AccessACLConfig> path="system/acl">
-            {(cfg) => <ACLPane initial={cfg} />}
           </Resource>
         )}
       </div>

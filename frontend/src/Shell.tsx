@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from "react"
 import {
-  Network,
   Search,
   Sun,
   Moon,
@@ -16,7 +15,6 @@ import {
   Pause,
   Play,
   LogOut,
-  ChevronRight,
   Menu,
   Check,
   EthernetPort,
@@ -31,7 +29,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { api, modes, useDevice, Rows } from "./shared"
+import { api, modes, useDevice, Rows, scrollMainTop } from "./shared"
 import type { BridgePageConfig } from "./types"
 
 export const hasDraft = () =>
@@ -46,12 +44,11 @@ const themes = [
   ["system", "跟随系统", Monitor],
 ] as const
 type Pages = readonly (readonly [string, string, LucideIcon, unknown])[]
-type Drawer = "menu" | "search" | "device" | "optic" | "account" | "theme"
+type Drawer = "menu" | "search" | "device" | "account" | "theme"
 const titles = {
   menu: "导航",
   search: "搜索设备、端口或功能",
   device: "设备信息",
-  optic: "光信号",
   account: "管理员账户",
   theme: "外观",
 }
@@ -197,19 +194,16 @@ function DevicePanel({
         <Line label="管理 IP" value={cfg.management.ip_addr} mono />
       )}
       <Line label="运行时间" value={uptime(s.uptime_sec)} />
+      <Line label="主机名" value={s.hostname} mono />
       <Line label="内核版本" value={"Linux " + s.kernel} mono />
       <Line label="控制台版本" value={s.app_version} mono />
       {expanded && (
         <>
-          <Line label="主机名" value={s.hostname} mono />
           <Line label="固件版本" value={s.firmware} mono />
           <Line label="设备时间" value={s.local_time || "—"} />
         </>
       )}
-      <button className="ml-heading" onClick={() => show("optic")}>
-        光信号
-        <ChevronRight size={15} />
-      </button>
+      <h3 className="ml-heading">光信号</h3>
       <Line
         label="接收功率"
         value={rx ? read(p.rx_power_dbm, "dBm", 2) : "—"}
@@ -236,21 +230,15 @@ function DevicePanel({
         value={tx ? read(p.tx_power_dbm, "dBm", 2, true) : "—"}
       />
       <Line label="光模块温度" value={temp ? read(p.temp_c, "°C") : "—"} />
-      {expanded ? (
-        <h3 className="ml-heading">系统资源</h3>
-      ) : (
-        <button className="ml-heading" onClick={() => show("device")}>
-          系统资源
-          <ChevronRight size={15} />
-        </button>
-      )}
-      <Line label="CPU 负载 · 1 分钟" value={s.load_1?.toFixed(2) ?? "—"} />
-      {expanded && (
-        <Line
-          label="5 / 15 分钟"
-          value={s.load_5.toFixed(2) + " / " + s.load_15.toFixed(2)}
-        />
-      )}
+      <h3 className="ml-heading">系统资源</h3>
+      <div className="ml-kv" title="1 / 5 / 15 分钟平均负载">
+        <span>系统负载</span>
+        <span>
+          {[s.load_1, s.load_5, s.load_15]
+            .map((v) => v?.toFixed(2) ?? "—")
+            .join(" / ")}
+        </span>
+      </div>
       <Line
         label="内存使用"
         value={
@@ -271,30 +259,6 @@ function DevicePanel({
     </>
   )
 }
-function Optics() {
-  const {
-    o: { pon: p },
-  } = useDevice()
-  const rx = Number.isFinite(p.rx_power_dbm) && p.rx_power_dbm !== 0
-  const tx = Number.isFinite(p.tx_power_dbm) && (p.online || p.tx_power_dbm !== 0)
-  const temp = Number.isFinite(p.temp_c) && (p.online || p.temp_c > 0)
-  return (
-    <Rows
-      items={{
-        制式: modes[p.mode] || p.mode,
-        注册状态: p.online ? "在线" : "离线",
-        链路: p.link_state || "—",
-        认证: p.auth_state || "—",
-        接收功率: rx ? read(p.rx_power_dbm, "dBm", 2) : "—",
-        发送功率: tx ? read(p.tx_power_dbm, "dBm", 2, true) : "—",
-        模块温度: temp ? read(p.temp_c, "°C") : "—",
-        电压: p.voltage_v > 0 ? read(p.voltage_v, "V", 2) : "—",
-        偏置电流: p.bias_ma > 0 ? read(p.bias_ma, "mA") : "—",
-        "CRC / EOP": p.crc32_err + " / " + p.eop_err,
-      }}
-    />
-  )
-}
 // Keep the first entry of each group aligned with its useSubTab default.
 const searchTabs: Record<string, readonly [string, string, string][]> = {
   pon: [
@@ -304,26 +268,24 @@ const searchTabs: Record<string, readonly [string, string, string][]> = {
     ["flows", "OLT 业务流", "OLT OMCI 业务流"],
   ],
   bridge: [
-    ["channels", "业务通道", "VLAN 宽带 IPTV通道 桥接"],
+    ["channels", "业务通道", "VLAN 宽带 IPTV通道 桥接 EPON GPON 无标签硬件直通 offload 硬件卸载"],
     ["ports", "物理网口与 PHY", "PHY 物理层 EEE 流控 自动协商 锁速"],
-    ["offload", "硬件卸载 (PPU)", "卸载 offload 硬件直通"],
-    ["mgmt", "管理入口", "管理IP 管理地址 MTU 网关 DNS 子网掩码"],
   ],
   security: [
     ["account", "管理员与会话", "密码 root 管理员密码 登录"],
     ["ssh", "SSH 访问", "SSH Dropbear 公钥 密钥 SSH端口"],
-    ["acl", "管理访问控制", "白名单 ACL nftables CIDR 访问白名单"],
   ],
   diag: [
     ["light", "光链路趋势", "光功率 收光 发光 趋势 FEC dBm"],
     ["protocol", "ONU 协议", "ONU 协议 事件"],
     ["frames", "控制报文抓包", "抓包 报文 控制帧"],
-    ["forward", "PPU 硬件转发", "PPU PPU自检 自检 转发测试"],
+    ["forward", "PPU 硬件转发", "PPU PPU自检 自检 转发测试 槽位 FDB 硬件卸载"],
     ["ports", "网口与链路", "网口诊断 丢包 错包"],
     ["iptv", "IPTV 组播", "IPTV 组播 IGMP"],
     ["logs", "系统日志", "日志 logread logs"],
   ],
   system: [
+    ["mgmt", "管理网络", "管理入口 管理IP 管理地址 网关 子网掩码"],
     ["update", "固件与热更新", "固件 热更新 升级 sysupgrade"],
     ["backup", "时间与备份", "NTP 校时 时间同步 备份 恢复配置 导出"],
     ["hardware", "硬件与电源", "CPU 调频 指示灯 LED 熄灯 闪存 UBI"],
@@ -548,7 +510,7 @@ export function Shell({
       location.hash = key
       if (parent !== page || ((page === "security" || page === "system") && hasDraft())) return
     }
-    window.scrollTo(0, 0)
+    scrollMainTop()
   }
   const status = offline
     ? "连接中断"
@@ -591,10 +553,6 @@ export function Shell({
           <Menu />
         </button>
         <strong>Modemlab</strong>
-        <button className="ml-cap" onClick={() => go("overview")}>
-          <Network />
-          网络
-        </button>
         <button
           className="ml-find"
           aria-label={titles.search}
@@ -688,14 +646,6 @@ export function Shell({
               <div>
                 <DevicePanel expanded show={show} offline={offline} />
               </div>
-            )}
-            {drawer === "optic" && (
-              <>
-                <Optics />
-                <Button variant="outline" onClick={() => go("diag")}>
-                  查看诊断与日志
-                </Button>
-              </>
             )}
             {drawer === "theme" && (
               <div className="ml-list">

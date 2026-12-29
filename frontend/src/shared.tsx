@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type ComponentProps,
 } from "react"
-import { Eye, EyeOff, RotateCcw } from "lucide-react"
+import { Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -29,6 +29,42 @@ export const modes: Record<string, string> = {
 }
 export const errorText = (e: unknown) =>
   e instanceof Error ? e.message : String(e)
+
+export function scrollMainTop() {
+  for (const el of document.querySelectorAll(
+    "main, .pon-main, .ml-pane-main, .home-ports-scroll",
+  )) {
+    el.scrollTo({ top: 0, behavior: "instant" })
+  }
+  window.scrollTo(0, 0)
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      /* Fall back to execCommand on restricted or plain-HTTP origins. */
+    }
+  }
+  const ta = document.createElement("textarea")
+  ta.value = text
+  ta.setAttribute("readonly", "")
+  ta.style.position = "fixed"
+  ta.style.top = "-9999px"
+  ta.style.opacity = "0"
+  document.body.appendChild(ta)
+  ta.select()
+  let ok = false
+  try {
+    ok = document.execCommand("copy")
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(ta)
+  return ok
+}
 
 export function useSubTab<T extends string>(
   page: string,
@@ -110,7 +146,6 @@ export async function api<T>(
 export type Decision = {
   title: string
   detail: string
-  steps?: string[]
   danger?: boolean
   reset?: boolean
   local?: boolean
@@ -130,13 +165,16 @@ type Controls = {
   busy: boolean
   notify: (s: string) => void
   confirm: (d: Decision) => void
-  plan: (path: string, payload: object, title: string) => void
+  saveConfig: (path: string, payload: object, title: string) => void
   checkAuth: () => void
   execute: (fn: () => Promise<void>) => void
 }
 export const Context = createContext<Controls | null>(null)
 export const useDevice = () => useContext(Context)!
 const resourceCache = new Map<string, unknown>()
+export function invalidateConfig() {
+  resourceCache.clear()
+}
 if (typeof window !== "undefined") {
   window.addEventListener("expired", () => resourceCache.clear())
 }
@@ -301,24 +339,15 @@ export function Choices({
     </Tabs>
   )
 }
-export function Actions({
-  reset,
-  preview,
-  disabled,
-}: {
-  reset: () => void
-  preview: () => void
+export function Actions({ save, disabled }: {
+  save: () => void
   disabled?: boolean
 }) {
-  const { busy, pending } = useDevice()
+  const { busy, pending, o, offline } = useDevice()
   return (
     <div className="actions" data-ml-dirty="true">
-      <Button variant="ghost" onClick={reset}>
-        <RotateCcw />
-        还原
-      </Button>
-      <Button disabled={disabled || busy || pending} onClick={preview}>
-        预览变更
+      <Button disabled={disabled || busy || pending || o.readonly || offline} onClick={save}>
+        保存并应用
       </Button>
     </div>
   )

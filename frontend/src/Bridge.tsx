@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
-  Cpu,
+  ArrowUpRight,
   EthernetPort,
   Globe,
   Network,
   Pencil,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   Trash2,
   Tv,
@@ -27,6 +28,7 @@ import {
   Modal,
   Resource,
   Toggle,
+  scrollMainTop,
   useDevice,
   useSubTab,
 } from "./shared"
@@ -39,7 +41,7 @@ import type {
 import { lanPorts, validateManagement, validateRoutes } from "./bridgeRules"
 import "./bridge.css"
 
-const bridgeTabs = ["channels", "ports", "offload", "mgmt"] as const
+const bridgeTabs = ["channels", "ports"] as const
 type BridgeTab = (typeof bridgeTabs)[number]
 
 const kinds: Record<string, string> = {
@@ -162,7 +164,7 @@ function Editor({
         <div>
           <DialogTitle>{original ? "编辑通道" : "新增通道"}</DialogTitle>
           <DialogDescription>
-            保存到草稿后，可集中预览所有变更。
+            编辑完成后，在通道列表统一保存并应用。
           </DialogDescription>
         </div>
         <div className="br-drawer-body grid gap-4 min-w-0">
@@ -300,7 +302,20 @@ function Editor({
 function pauseLabel(port: PortPHYInfo) {
   if (!port.pause_known) return "未知"
   if (port.pause_rx !== port.pause_tx) return port.pause_rx ? "仅接收" : "仅发送"
-  return port.pause ? "开" : "关"
+  return port.pause ? "双向" : "关闭"
+}
+
+function linkRate(speed: number) {
+  return speed >= 1000 ? `${speed / 1000} GbE` : speed > 0 ? `${speed} Mbps` : "—"
+}
+
+function UnavailablePHY({ label }: { label: string }) {
+  return (
+    <div className="phy-unavailable">
+      <div>{label}<small>驱动不支持或未读取到状态，将保留原设置。</small></div>
+      <span>不可用</span>
+    </div>
+  )
 }
 
 function PHYModal({
@@ -310,7 +325,7 @@ function PHYModal({
   port: PortPHYInfo
   close: () => void
 }) {
-  const { plan } = useDevice()
+  const { saveConfig, o, busy, pending, offline } = useDevice()
   const [cfg, setCfg] = useState<PortPHYConfig>({
     name: port.name,
     autoneg: port.autoneg,
@@ -331,61 +346,63 @@ function PHYModal({
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent className="br-drawer" data-ml-dirty={changed || undefined}>
-        <div>
-          <DialogTitle>{port.name.toUpperCase()} 物理层参数</DialogTitle>
-          <DialogDescription>
-            {port.driver || "以太网 PHY"} · 实时下发 ethtool 参数。
-          </DialogDescription>
+      <DialogContent className="phy-dialog" data-ml-dirty={changed || undefined}>
+        <div className="phy-heading">
+          <span className={port.link_up ? "phy-icon online" : "phy-icon"}><EthernetPort size={22} /></span>
+          <div>
+            <DialogTitle>{port.name.toUpperCase()} 网口设置</DialogTitle>
+            <DialogDescription>{port.driver || "以太网 PHY"}</DialogDescription>
+          </div>
         </div>
-        <div className="br-drawer-body grid gap-4 min-w-0">
-          <Toggle
-            label="自动协商 (Auto-Negotiation)"
-            hint="推荐开启；仅在与特定交换机/光模块兼容性排查时手动锁速"
-            value={cfg.autoneg}
-            set={(autoneg) =>
-              setCfg({
-                ...cfg,
-                autoneg,
-                speed_mbps: autoneg ? 0 : cfg.speed_mbps || port.max_mbps,
-              })
-            }
-          />
-          {!cfg.autoneg && (
-            <div>
-              <div className="mb-2 font-medium text-[13px]">强制全双工速率</div>
-              <Choices
-                items={speedChoices}
-                value={String(cfg.speed_mbps || port.max_mbps)}
-                set={(v) => setCfg({ ...cfg, speed_mbps: Number(v) })}
-              />
-            </div>
-          )}
-          {port.eee_known ? <Toggle
-            label="EEE 节能以太网"
-            hint="关闭可避免部分 2.5G 网卡唤醒抖动或降速"
-            value={cfg.eee}
-            set={(eee) => setCfg({ ...cfg, eee })}
-          /> : <small>无法读取 EEE 状态，保留原设置。</small>}
-          {port.pause_known ? <Toggle
-            label="流控帧 (Pause RX/TX)"
-            hint={`当前流控：${pauseLabel(port)}。不切换时保留原有收发设置。`}
-            value={cfg.pause}
-            set={(pause) => setCfg({ ...cfg, pause })}
-          /> : <small>无法读取流控状态，保留原设置。</small>}
+        <div className="phy-summary">
+          <span className={port.link_up ? "phy-state online" : "phy-state"}>
+            {port.link_up ? "已连接" : "未连接"}
+          </span>
+          <span>{port.link_up ? linkRate(port.speed_mbps) + (port.autoneg ? "" : " · 锁定") : "最高 " + linkRate(port.max_mbps)}</span>
+          {port.link_up && port.duplex && /^(half|full)$/i.test(port.duplex) &&
+            <span>{port.duplex.toLowerCase() === "full" ? "全双工" : "半双工"}</span>}
         </div>
-        <div className="br-foot">
+        <div className="phy-fields">
+          <div>
+            <Toggle
+              label="自动协商"
+              hint={cfg.autoneg ? "与对端自动选择合适的速率和双工模式。" : "请确保对端支持所选的全双工速率。"}
+              value={cfg.autoneg}
+              set={(autoneg) => setCfg({
+                ...cfg, autoneg, speed_mbps: autoneg ? 0 : cfg.speed_mbps || port.max_mbps,
+              })}
+            />
+            {!cfg.autoneg && (
+              <div className="phy-rate">
+                <span>固定速率</span>
+                <Choices items={speedChoices} value={String(cfg.speed_mbps || port.max_mbps)}
+                  set={(v) => setCfg({ ...cfg, speed_mbps: Number(v) })} />
+              </div>
+            )}
+          </div>
+          {port.eee_known ? (
+            <Toggle label="节能以太网（EEE）" hint="链路空闲时降低功耗。"
+              value={cfg.eee} set={(eee) => setCfg({ ...cfg, eee })} />
+          ) : <UnavailablePHY label="节能以太网（EEE）" />}
+          {port.pause_known ? (
+            <Toggle label="流量控制"
+              hint={cfg.pause !== port.pause ? (cfg.pause ? "将同时开启接收与发送。" : "将同时关闭接收与发送。")
+                : "当前：" + pauseLabel(port) + "。切换后同时调整接收与发送。"}
+              value={cfg.pause} set={(pause) => setCfg({ ...cfg, pause })} />
+          ) : <UnavailablePHY label="流量控制" />}
+        </div>
+        <div className="phy-footer">
           <Button variant="outline" onClick={close}>
             取消
           </Button>
           <Button
-            disabled={!changed}
+            disabled={!changed || o.readonly || busy || pending || offline}
             onClick={() => {
               close()
-              plan("ports/phy", { config: cfg }, `${port.name.toUpperCase()} 物理层`)
+              saveConfig("ports/phy", { config: cfg }, `${port.name.toUpperCase()} 物理层`)
             }}
           >
-            预览变更
+            保存并应用
           </Button>
         </div>
       </DialogContent>
@@ -393,10 +410,40 @@ function PHYModal({
   )
 }
 
+// Both pages use a full bridge payload. Merge only the edited section into
+// a fresh device read, never the other page's draft or a cached response.
+export function useBridgeSave() {
+  const { saveConfig, notify } = useDevice()
+  const [reading, wait] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+
+  async function save(title: string, changes: Partial<BridgePageConfig>) {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    wait(true)
+    try {
+      const current = await api<BridgePageConfig>("bridge", undefined,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      if (!controller.signal.aborted)
+        saveConfig("bridge", { config: { ...current, ...changes }, management_only: !!changes.management }, title)
+    } catch (e) {
+      if (!controller.signal.aborted) notify(errorText(e))
+    } finally {
+      request.current = null
+      if (!controller.signal.aborted) wait(false)
+    }
+  }
+  return { save, reading }
+}
+
 function Channels({ initial }: { initial: BridgePageConfig }) {
-  const { o, plan, busy, pending } = useDevice()
+  const { o, busy, pending, offline } = useDevice()
+  const { save, reading } = useBridgeSave()
   const [tab, setTab] = useSubTab<BridgeTab>("bridge", bridgeTabs, "channels")
-  const [cfg, set] = useState(initial)
+  const [draft, set] = useState<Partial<Pick<BridgePageConfig, "bridges" | "offload">>>({})
+  const cfg = { ...initial, ...draft }
   const [port, setPort] = useState<string>()
   const [editing, edit] = useState<number>()
   const [removing, remove] = useState<number>()
@@ -409,7 +456,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
 
   function switchTab(next: BridgeTab) {
     setTab(next)
-    window.scrollTo({ top: 0, behavior: "instant" })
+    scrollMainTop()
   }
 
   useEffect(() => {
@@ -430,16 +477,14 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
     return () => controller.abort()
   }, [tab, phyTick])
 
-  const { bridges, management: m, offload } = cfg
+  const { bridges, offload } = cfg
   const { ppu } = o
   const error = validateManagement(cfg) || validateRoutes(bridges)
   const channelsDirty =
     JSON.stringify(bridges) !== JSON.stringify(initial.bridges)
   const offloadDirty =
     JSON.stringify(offload) !== JSON.stringify(initial.offload)
-  const mgmtDirty =
-    JSON.stringify(m) !== JSON.stringify(initial.management)
-  const dirty = channelsDirty || offloadDirty || mgmtDirty
+  const dirty = channelsDirty || offloadDirty
 
   const onlineLan = (o.ports || []).filter(
     (p) => p.role === "lan" && p.up,
@@ -479,7 +524,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
           >
             <Waypoints size={16} />
             <span>业务通道</span>
-            {channelsDirty ? (
+            {dirty ? (
               <span className="ml-pane-dot" aria-label="有未保存修改" />
             ) : (
               <em className="ml-pane-meta">{bridges.length}</em>
@@ -494,30 +539,6 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
             <EthernetPort size={16} />
             <span>物理网口与 PHY</span>
             <em className="ml-pane-meta">{onlineLan}/4</em>
-          </button>
-          <button
-            type="button"
-            className="ml-pane-item"
-            aria-current={tab === "offload" ? "page" : undefined}
-            onClick={() => switchTab("offload")}
-          >
-            <Cpu size={16} />
-            <span>硬件卸载 (PPU)</span>
-            {offloadDirty && (
-              <span className="ml-pane-dot" aria-label="有未保存修改" />
-            )}
-          </button>
-          <button
-            type="button"
-            className="ml-pane-item"
-            aria-current={tab === "mgmt" ? "page" : undefined}
-            onClick={() => switchTab("mgmt")}
-          >
-            <Globe size={16} />
-            <span>管理入口</span>
-            {mgmtDirty && (
-              <span className="ml-pane-dot" aria-label="有未保存修改" />
-            )}
           </button>
         </nav>
 
@@ -562,7 +583,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
             </header>
 
             <section className="ml-pane-group first">
-              <div className="scroll br-list br-channels-table">
+              <div className="scroll br-channels-table">
                 <table aria-label="业务通道">
                   <thead>
                     <tr>
@@ -675,6 +696,24 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                 </table>
               </div>
             </section>
+            <section className="ml-pane-group br-direct">
+              <div className="ml-pane-group-head">
+                <h3>无标签硬件直通</h3>
+                <a href="#diag/forward">PPU 状态与自检 <ArrowUpRight size={14} /></a>
+              </div>
+              <div className="br-direct-switches">
+                <Toggle
+                  label="10G-EPON / EPON"
+                  value={offload.epon_untagged}
+                  set={(v) => set({ ...draft, offload: { ...offload, epon_untagged: v } })}
+                />
+                <Toggle
+                  label="XG-PON / GPON"
+                  value={offload.gpon_untagged}
+                  set={(v) => set({ ...draft, offload: { ...offload, gpon_untagged: v } })}
+                />
+              </div>
+            </section>
           </div>
         )}
 
@@ -684,30 +723,24 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
               <div>
                 <h2>物理网口与 PHY</h2>
                 <small>
-                  链路和速率随总览更新。手动刷新可读取 PHY 参数与错包、丢包计数。
+                  链路实时更新，手动刷新可获取 PHY 参数和错包、丢包计数。
                 </small>
               </div>
               <Button variant="outline" size="sm" disabled={phyState === "loading" || busy}
                 onClick={() => setPhyTick((v) => v + 1)}>
-                {phyState === "loading" ? "读取中…" : "刷新 PHY"}
+                <RefreshCw size={14} />{phyState === "loading" ? "读取中…" : "刷新 PHY"}
               </Button>
             </header>
             {phyState === "error" && <p role="alert" className="warning">PHY 读取失败，请刷新重试。</p>}
-            {dirty && <p className="warning">请先应用或还原通道转发草稿，再调整网口参数。</p>}
+            {dirty && <p className="warning">请先保存通道转发变更，再调整网口参数。</p>}
 
             <section className="ml-pane-group first">
-              <div className="scroll br-list br-ports-table">
+              <div className="scroll br-ports-table">
                 <table aria-label="物理网口与 PHY">
                   <thead>
                     <tr>
                       {[
-                        "物理端口",
-                        "链路状态",
-                        "协商速率",
-                        "EEE / 流控",
-                        "绑定业务",
-                        "错包 / 丢包",
-                        "PHY",
+                        "网口", "链路", "绑定业务", "EEE", "流控", "错包 / 丢包", "PHY",
                       ].map((k) => (
                         <th scope="col" key={k}>{k}</th>
                       ))}
@@ -730,86 +763,61 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
                         <tr key={id}>
                           <td>
                             <div className="br-name">
-                              <EthernetPort
-                                size={17}
-                                className={up ? "br-live" : ""}
-                              />
+                              <span className={up ? "phy-icon online" : "phy-icon"}><EthernetPort size={19} /></span>
                               <div>
-                                <code>{id.toUpperCase()}</code>
-                                <small className="block text-[11px]">
-                                  {id === "lan1" ? "2.5G · RTL8221B" : "1G · GE"}
-                                </small>
+                                <strong>{id.toUpperCase()}</strong>
+                                <small title={phy?.driver}>{id === "lan1" ? "最高 2.5G" : "最高 1G"}</small>
                               </div>
                             </div>
                           </td>
-                          <td>
-                            <span className={up ? "ml-pill-ok" : "ml-pill-muted"}>
-                              {up == null ? "—" : up ? "已连接" : "未连接"}
+                          <td className="phy-link">
+                            <span className={up ? "phy-state online" : "phy-state"}>
+                              {up == null ? "未知" : up ? "已连接" : "未连接"}
                             </span>
-                          </td>
-                          <td>
-                            <code>
-                              {up && speed
-                                ? speed >= 1000
-                                  ? `${speed / 1000} GbE${phy?.autoneg_known && !phy.autoneg ? " (锁定)" : ""}`
-                                  : `${speed} Mbps${phy?.autoneg_known && !phy.autoneg ? " (锁定)" : ""}`
-                                : "—"}
-                            </code>
-                          </td>
-                          <td className="br-port-mode">
-                            <small className="mono">
-                              {phy
-                                ? `EEE ${phy.eee_known ? (phy.eee ? "开" : "关") : "未知"} · 流控 ${pauseLabel(phy)}`
-                                : "—"}
-                            </small>
                           </td>
                           <td className="br-assigned">
                             {assigned.length ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {assigned.map((b) => (
-                                  <button
-                                    className="br-link"
-                                    key={b.name}
-                                    onClick={() => {
-                                      setTab("channels")
-                                      edit(bridges.indexOf(b))
-                                    }}
-                                  >
-                                    {kinds[kindOf(b)]}
-                                    {b.lan_mode === "vlan"
-                                      ? ` · VLAN ${b.lan_vlan}`
-                                      : ` · ${b.name}`}
-                                  </button>
-                                ))}
+                              <div className="phy-services">
+                                {assigned.map((b) => {
+                                  const kind = kindOf(b)
+                                  const name = kind === "custom" ? b.name.replace(/^br-/, "") || "自定义" : kinds[kind] || kind
+                                  const Icon = kind === "iptv" ? Tv : kind === "broadband" ? Globe : Network
+                                  return (
+                                    <button type="button" className={"phy-service " + kind} key={b.name}
+                                      aria-label={"编辑" + name + "业务"}
+                                      onClick={() => { setTab("channels"); edit(bridges.indexOf(b)) }}>
+                                      <Icon size={14} />{name}
+                                    </button>
+                                  )
+                                })}
                               </div>
                             ) : (
-                              <button
-                                type="button"
-                                className="br-link"
-                                onClick={() => {
-                                  setPort(id)
-                                  edit(bridges.length)
-                                }}
-                              >
-                                + 绑定通道
+                              <button type="button" className="phy-add"
+                                onClick={() => { setPort(id); edit(bridges.length) }}>
+                                <Plus size={14} />绑定业务
                               </button>
                             )}
                           </td>
+                          <td data-label="EEE" className="phy-eee">
+                            {phy?.eee_known ? (phy.eee ? "开启" : "关闭") : <span title="未读取到 EEE 状态" className="phy-na">—</span>}
+                          </td>
+                          <td data-label="流控" className="phy-pause">
+                            {phy?.pause_known ? pauseLabel(phy) : <span className="phy-na">—</span>}
+                          </td>
                           <td className="br-counters" data-label="错包 / 丢包">
-                            <code className={errs > 0 ? "warning" : ""}>
-                              {phy ? `${errs} / ${drops}` : "—"}
-                            </code>
+                            {phy ? <><span className={errs ? "phy-count" : ""}>{errs}</span>
+                              <span className="phy-divider"> / </span>
+                              <span className={drops ? "phy-count" : ""}>{drops}</span></> : "—"}
                           </td>
                           <td className="br-row-actions">
                             <Button
                               variant="ghost"
                               size="sm"
-                              title={`调整 ${id.toUpperCase()} 物理层参数`}
-                              disabled={!phy?.autoneg_known || dirty || o.readonly || pending || busy}
-                              onClick={() => phy && setPhyEditing(phy)}
+                              aria-label={`设置 ${id.toUpperCase()} PHY`}
+                              disabled={!phy?.autoneg_known || dirty || o.readonly || pending || busy || offline}
+                              onClick={() => phy && setPhyEditing({ ...phy, link_up: !!up, speed_mbps: speed })}
                             >
-                              <SlidersHorizontal size={14} />
-                              调整
+                              <SlidersHorizontal size={14} />设置
                             </Button>
                           </td>
                         </tr>
@@ -822,212 +830,22 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
           </div>
         )}
 
-        {tab === "offload" && (
-          <div className="ml-pane-content">
-            <header className="ml-pane-title">
-              <div>
-                <h2>硬件卸载 (PPU / ZFP V4.0)</h2>
-                <small>
-                  配置 npu_pon 二层无标签直通开关并查看当前硬件卸载槽位，完整硬件自检已统一归口至「诊断与日志 · PPU 硬件转发」。
-                </small>
-              </div>
-            </header>
-
-            <section className="ml-pane-group first">
-              <div className="stats">
-                <div>
-                  <small>引擎状态</small>
-                  <strong>
-                    {ppu.d13u_armed
-                      ? "D13U 就绪"
-                      : ppu.ppu_armed
-                        ? "PPU 就绪"
-                        : "未就绪"}
-                  </strong>
-                </div>
-                <div>
-                  <small>VID 键</small>
-                  <strong>{ppu.vid_key_active ? "已启用" : "未启用"}</strong>
-                </div>
-                <div>
-                  <small>硬件槽位</small>
-                  <strong>{ppu.slots?.length || 0} 个</strong>
-                </div>
-                <div>
-                  <small>表项溢出</small>
-                  <strong>{ppu.ovf}</strong>
-                </div>
-              </div>
-            </section>
-
-            <section className="ml-pane-group">
-              <h3>无标签直通参数</h3>
-              <Toggle
-                label="EPON 无标签直通 (l2br_epon_untagged)"
-                hint="上海电信等 10G-EPON 无 VLAN 标签 PPPoE 桥接需开启以命中硬件卸载"
-                value={offload.epon_untagged}
-                set={(v) =>
-                  set({ ...cfg, offload: { ...offload, epon_untagged: v } })
-                }
-              />
-              <Toggle
-                label="GPON 无标签直通 (l2br_gpon_untagged)"
-                hint="XG-PON / GPON 无标签业务桥接硬件直通开关"
-                value={offload.gpon_untagged}
-                set={(v) =>
-                  set({ ...cfg, offload: { ...offload, gpon_untagged: v } })
-                }
-              />
-            </section>
-
-            <section className="ml-pane-group">
-              <div className="ml-pane-group-head">
-                <h3>PPU 硬件槽位表</h3>
-                <small>当前由内核 npu_pon 实时同步</small>
-              </div>
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>槽位</th>
-                      <th>网桥</th>
-                      <th>模式</th>
-                      <th>PON 接口</th>
-                      <th>LAN 接口</th>
-                      <th>硬件 FDB</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {!ppu.slots?.length && (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="text-center text-muted-foreground"
-                        >
-                          暂无活跃硬件槽位
-                        </td>
-                      </tr>
-                    )}
-                    {ppu.slots?.map((sl) => (
-                      <tr key={sl.index}>
-                        <td>
-                          <code>#{sl.index}</code>
-                        </td>
-                        <td>
-                          <code>{sl.bridge}</code>
-                        </td>
-                        <td>
-                          <code>{sl.mode}</code>
-                        </td>
-                        <td>
-                          <code>{sl.pon_dev || "—"}</code>
-                        </td>
-                        <td>
-                          <code>{sl.lan_dev || "—"}</code>
-                        </td>
-                        <td>
-                          <code>
-                            {sl.fdb_hw} / {sl.fdb_sw}
-                          </code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-          </div>
-        )}
-
-        {tab === "mgmt" && (
-          <div className="ml-pane-content ml-pane-form">
-            <header className="ml-pane-title">
-              <div>
-                <h2>管理入口</h2>
-                <small>
-                  固定挂载在 br-lan（DHCP 与 RA 已禁用），修改 IP 后 60
-                  秒内未确认将自动回滚。
-                </small>
-              </div>
-            </header>
-
-            <section className="ml-pane-group first">
-              <h3>静态管理地址</h3>
-              <div className="grid gap-3">
-                <Field
-                  label="管理 IP 地址"
-                  value={m.ip_addr}
-                  onChange={(e) =>
-                    set({
-                      ...cfg,
-                      management: { ...m, ip_addr: e.target.value.trim() },
-                    })
-                  }
-                />
-                <Field
-                  label="子网掩码"
-                  value={m.netmask}
-                  onChange={(e) =>
-                    set({
-                      ...cfg,
-                      management: { ...m, netmask: e.target.value.trim() },
-                    })
-                  }
-                />
-                <Field
-                  label="默认网关（可选）"
-                  placeholder="留空不设网关；指向主路由可支持跨网段访问"
-                  value={m.gateway || ""}
-                  onChange={(e) =>
-                    set({
-                      ...cfg,
-                      management: {
-                        ...m,
-                        gateway: e.target.value.trim() || undefined,
-                      },
-                    })
-                  }
-                />
-                <Field
-                  label="DNS 服务器（可选）"
-                  placeholder="如 192.168.1.2（用于局域网 NTP 域名解析）"
-                  value={m.dns || ""}
-                  onChange={(e) =>
-                    set({
-                      ...cfg,
-                      management: {
-                        ...m,
-                        dns: e.target.value.trim() || undefined,
-                      },
-                    })
-                  }
-                />
-              </div>
-            </section>
-          </div>
-        )}
-
         {dirty && (
-          <div
-            className={
-              tab === "channels" || tab === "ports"
-                ? "ml-pane-content ml-pane-wide"
-                : "ml-pane-content"
-            }
-          >
+          <div className="ml-pane-content ml-pane-wide">
             <div className="ml-pane-dirty">
               {error ? (
                 <p role="alert" className="warning mr-auto">
                   {error}
                 </p>
               ) : (
-                <small>通道转发有未应用的草稿变更</small>
+                <small>通道转发有未保存的变更</small>
               )}
               <Actions
-                disabled={!!error}
-                reset={() => set(initial)}
-                preview={() => plan("bridge", { config: cfg }, "通道转发")}
+                disabled={!!error || reading}
+                save={() => save("通道转发", {
+                  ...(channelsDirty && { bridges }),
+                  ...(offloadDirty && { offload }),
+                })}
               />
             </div>
           </div>
@@ -1040,7 +858,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
           port={port}
           bridges={bridges}
           save={(next) => {
-            set({ ...cfg, bridges: next })
+            set({ ...draft, bridges: next })
             setPort(undefined)
             edit(undefined)
           }}
@@ -1080,7 +898,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
               variant="destructive"
               onClick={() => {
                 set({
-                  ...cfg,
+                  ...draft,
                   bridges: bridges.filter((_, i) => i !== removing),
                 })
                 remove(undefined)
