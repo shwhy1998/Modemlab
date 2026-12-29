@@ -526,11 +526,17 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var envelope struct {
-		DryRun *bool               `json:"dry_run"`
-		Bundle *model.ConfigBundle `json:"bundle"`
+	// A disabled NTP service with no servers is distinct from a legacy backup
+	// without NTP settings. Preserve that distinction only while importing.
+	type importBundle struct {
+		model.ConfigBundle
+		NTP *model.NTPConfig `json:"ntp"`
 	}
-	var bundle model.ConfigBundle
+	var envelope struct {
+		DryRun *bool         `json:"dry_run"`
+		Bundle *importBundle `json:"bundle"`
+	}
+	var bundle importBundle
 	dryRun := r.URL.Query().Get("dry_run") != "false"
 	if err := json.Unmarshal(raw, &envelope); err == nil && envelope.Bundle != nil {
 		bundle = *envelope.Bundle
@@ -553,9 +559,8 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	all := append(ponSteps, brSteps...)
-	hasNTP := bundle.NTP.Enabled || len(bundle.NTP.Servers) > 0
-	if hasNTP {
-		ntpSteps, err := s.store.PlanNTP(bundle.NTP)
+	if bundle.NTP != nil {
+		ntpSteps, err := s.store.PlanNTP(*bundle.NTP)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("NTP 配置校验失败: %v", err))
 			return
@@ -610,8 +615,8 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		s.applyFailed(w, rbStatus.Token, "导入桥接配置失败", err)
 		return
 	}
-	if hasNTP {
-		if err := s.store.ApplyNTP(bundle.NTP); err != nil {
+	if bundle.NTP != nil {
+		if err := s.store.ApplyNTP(*bundle.NTP); err != nil {
 			s.applyFailed(w, rbStatus.Token, "导入 NTP 配置失败", err)
 			return
 		}

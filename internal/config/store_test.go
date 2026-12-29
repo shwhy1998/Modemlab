@@ -171,6 +171,15 @@ func TestPlanBridgeValidation(t *testing.T) {
 	}{
 		{"empty bridges", func(c *model.BridgePageConfig) { c.Bridges = nil }},
 		{"duplicate bridge name", func(c *model.BridgePageConfig) { c.Bridges[1].Name = "br-lan" }},
+		{"colliding UCI sections", func(c *model.BridgePageConfig) {
+			c.Bridges[1].Name = "br-tv-a"
+			c.Bridges = append(c.Bridges, model.BridgeRule{Name: "br-tv_a", PONMode: "vlan", PONVLAN: 86, LANPorts: []string{"lan2"}, LANMode: "untagged"})
+		}},
+		{"empty bridge suffix", func(c *model.BridgePageConfig) { c.Bridges[1].Name = "br-" }},
+		{"overlong bridge name", func(c *model.BridgePageConfig) { c.Bridges[1].Name = "br-1234567890123" }},
+		{"nonexistent LAN", func(c *model.BridgePageConfig) { c.Bridges[0].LANPorts = []string{"lan5"} }},
+		{"PON as LAN", func(c *model.BridgePageConfig) { c.Bridges[0].LANPorts = []string{"pon"} }},
+		{"management on service bridge", func(c *model.BridgePageConfig) { c.Management.BridgeName = "br-iptv" }},
 		{"invalid bridge name prefix", func(c *model.BridgePageConfig) { c.Bridges[1].Name = "iptv0" }},
 		{"unsafe bridge name char", func(c *model.BridgePageConfig) { c.Bridges[1].Name = "br-a'b" }},
 		{"pon vlan mode missing vlan", func(c *model.BridgePageConfig) { c.Bridges[1].PONVLAN = 0 }},
@@ -178,11 +187,16 @@ func TestPlanBridgeValidation(t *testing.T) {
 		{"lan vlan mode missing vlan", func(c *model.BridgePageConfig) { c.Bridges[1].LANVLAN = 0 }},
 		{"mcast vlan out of range", func(c *model.BridgePageConfig) { c.Bridges[1].McastVLAN = 5000 }},
 		{"same bridge unicast and multicast", func(c *model.BridgePageConfig) { c.Bridges[1].McastVLAN = 85 }},
-		{"multicast before unicast", func(c *model.BridgePageConfig) { c.Bridges[0].McastVLAN = 85 }},
+		{"untagged multicast", func(c *model.BridgePageConfig) { c.Bridges[0].McastVLAN = 52 }},
+		{"multicast before unicast", func(c *model.BridgePageConfig) {
+			c.Bridges[0].PONMode, c.Bridges[0].PONVLAN, c.Bridges[0].McastVLAN = "vlan", 42, 85
+		}},
 		{"unicast before multicast", func(c *model.BridgePageConfig) {
 			c.Bridges[0].PONMode, c.Bridges[0].PONVLAN = "vlan", 51
 		}},
-		{"duplicate multicast", func(c *model.BridgePageConfig) { c.Bridges[0].McastVLAN = 51 }},
+		{"duplicate multicast", func(c *model.BridgePageConfig) {
+			c.Bridges[0].PONMode, c.Bridges[0].PONVLAN, c.Bridges[0].McastVLAN = "vlan", 42, 51
+		}},
 		{"invalid mgmt ip", func(c *model.BridgePageConfig) { c.Management.IPAddr = "999.1.1.1" }},
 		{"invalid mgmt netmask non-contiguous", func(c *model.BridgePageConfig) { c.Management.Netmask = "255.0.255.0" }},
 		{"invalid mgmt netmask zero", func(c *model.BridgePageConfig) { c.Management.Netmask = "0.0.0.0" }},

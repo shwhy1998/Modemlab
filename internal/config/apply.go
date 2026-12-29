@@ -62,11 +62,26 @@ func (s *Store) execCmd(name string, args ...string) (string, error) {
 func (s *Store) runStep(name string, args ...string) error {
 	out, err := s.execCmd(name, args...)
 	if err != nil {
+		if name == "uci" && len(args) == 2 && args[0] == "set" {
+			field, _, _ := strings.Cut(args[1], "=")
+			if strings.HasPrefix(field, "pon.main.") || (strings.HasPrefix(field, "network.") && strings.HasSuffix(field, ".macaddr")) {
+				// Both the command output and runner error may echo the value.
+				return fmt.Errorf("uci set %s 失败", field)
+			}
+		}
 		detail := strings.TrimSpace(out)
 		if detail != "" {
 			return fmt.Errorf("%s %s 失败: %w (%s)", name, strings.Join(args, " "), err, detail)
 		}
 		return fmt.Errorf("%s %s 失败: %w", name, strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+func (s *Store) deleteUCIOption(key string) error {
+	out, err := s.execCmd("uci", "delete", key)
+	if err != nil && !strings.Contains(out, "Entry not found") {
+		return fmt.Errorf("清除 %s 失败: %w", key, err)
 	}
 	return nil
 }
@@ -93,8 +108,9 @@ func (s *Store) ApplyNTP(cfg model.NTPConfig) error {
 	if err := s.runStep("uci", "set", "system.ntp.enabled=1"); err != nil {
 		return err
 	}
-	// Ignore error if system.ntp.server list did not previously exist.
-	_, _ = s.execCmd("uci", "delete", "system.ntp.server")
+	if err := s.deleteUCIOption("system.ntp.server"); err != nil {
+		return err
+	}
 	for _, srv := range cfg.Servers {
 		srv = strings.TrimSpace(srv)
 		if srv == "" {
@@ -348,6 +364,25 @@ func (s *Store) ApplyBridgeDeferred(cfg model.BridgePageConfig, deferReload bool
 	}
 	existingBridgeSec := parseBridgeSectionsFromNetworkUCI(netOut)
 	existingBridgeIf := parseBridgeInterfacesFromNetworkUCI(netOut)
+	// A generated section name can also belong to an unrelated section or
+	// a removed bridge (br-a-b and br-a_b both map to br_a_b).
+	occupied := make(map[string]bool)
+	for _, line := range strings.Split(netOut, "\n") {
+		key, _, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.HasPrefix(key, "network.") {
+			sec, _, _ := strings.Cut(strings.TrimPrefix(key, "network."), ".")
+			occupied[sec] = true
+		}
+	}
+	for _, b := range cfg.Bridges {
+		sec := sanitizeUCISectionName(b.Name)
+		if existingBridgeSec[b.Name] == "" && occupied[sec] {
+			return nil, fmt.Errorf("网桥 %s 的配置段 network.%s 已被占用", b.Name, sec)
+		}
+		if b.Name != cfg.Management.BridgeName && existingBridgeIf[b.Name] == "" && occupied["if_"+sec] {
+			return nil, fmt.Errorf("网桥 %s 的接口配置段 network.if_%s 已被占用", b.Name, sec)
+		}
+	}
 	usedSections := make(map[string]bool, len(cfg.Bridges))
 	usedInterfaces := make(map[string]bool, len(cfg.Bridges))
 
@@ -368,7 +403,9 @@ func (s *Store) ApplyBridgeDeferred(cfg model.BridgePageConfig, deferReload bool
 		usedSections[sec] = true
 
 		members := buildBridgeMembers(b)
-		_, _ = s.execCmd("uci", "delete", fmt.Sprintf("network.%s.ports", sec))
+		if err := s.deleteUCIOption("network." + sec + ".ports"); err != nil {
+			return nil, err
+		}
 		for _, m := range members {
 			if err := s.runStep("uci", "add_list", fmt.Sprintf("network.%s.ports=%s", sec, m)); err != nil {
 				return nil, err
@@ -385,15 +422,15 @@ func (s *Store) ApplyBridgeDeferred(cfg model.BridgePageConfig, deferReload bool
 			if err := s.runStep("uci", "set", fmt.Sprintf("network.%s.mtu=%d", sec, b.MTU)); err != nil {
 				return nil, err
 			}
-		} else {
-			_, _ = s.execCmd("uci", "delete", fmt.Sprintf("network.%s.mtu", sec))
+		} else if err := s.deleteUCIOption("network." + sec + ".mtu"); err != nil {
+			return nil, err
 		}
 		if mac := strings.TrimSpace(b.MACAddr); mac != "" {
 			if err := s.runStep("uci", "set", fmt.Sprintf("network.%s.macaddr=%s", sec, mac)); err != nil {
 				return nil, err
 			}
-		} else {
-			_, _ = s.execCmd("uci", "delete", fmt.Sprintf("network.%s.macaddr", sec))
+		} else if err := s.deleteUCIOption("network." + sec + ".macaddr"); err != nil {
+			return nil, err
 		}
 
 		// Ensure non-management bridges have a proto='none' interface section so netifd brings them up.
@@ -778,9 +815,7 @@ func (s *Store) writeManagement(cfg model.BridgePageConfig) error {
 			return err
 		}
 	} else {
-		if out, err := s.execCmd("uci", "delete", "network.lan.gateway"); err != nil && !strings.Contains(out, "Entry not found") {
-			return fmt.Errorf("清除网关失败: %w", err)
-		}
+		return s.deleteUCIOption("network.lan.gateway")
 	}
 	return nil
 }

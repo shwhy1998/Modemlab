@@ -14,7 +14,11 @@ func TestApplyNTP(t *testing.T) {
 	st := NewStore(false)
 	var cmds []string
 	st.SetRunner(func(name string, args ...string) (string, error) {
-		cmds = append(cmds, name+" "+strings.Join(args, " "))
+		cmd := name + " " + strings.Join(args, " ")
+		cmds = append(cmds, cmd)
+		if cmd == "uci delete system.ntp.server" {
+			return "uci: Entry not found\n", fmt.Errorf("exit status 1")
+		}
 		return "", nil
 	})
 
@@ -40,6 +44,26 @@ func TestApplyNTP(t *testing.T) {
 	}
 	if strings.Contains(joined, "sh -c") {
 		t.Fatalf("must never invoke sh -c: %s", joined)
+	}
+}
+
+func TestApplyNTPDeleteFailure(t *testing.T) {
+	st := NewStore(false)
+	st.SetRunner(func(name string, args ...string) (string, error) {
+		cmd := name + " " + strings.Join(args, " ")
+		switch cmd {
+		case "uci set system.ntp.enabled=1":
+			return "", nil
+		case "uci delete system.ntp.server":
+			return "I/O error", fmt.Errorf("exit status 1")
+		default:
+			t.Fatalf("unexpected command after delete failure: %s", cmd)
+			return "", nil
+		}
+	})
+	err := st.ApplyNTP(model.NTPConfig{Enabled: true, Servers: []string{"192.168.1.2"}})
+	if err == nil || !strings.Contains(err.Error(), "system.ntp.server") {
+		t.Fatalf("expected NTP server deletion error, got %v", err)
 	}
 }
 
@@ -104,6 +128,63 @@ func TestApplyPON(t *testing.T) {
 	}
 }
 
+func TestSensitiveUCIWriteError(t *testing.T) {
+	st := NewStore(false)
+	st.SetRunner(func(name string, args ...string) (string, error) {
+		return "stdout-secret", fmt.Errorf("runner-secret")
+	})
+	for _, field := range []string{"pon.main.loid", "pon.main.loid_password", "pon.main.serial_number", "pon.main.registration_id", "network.@device[0].macaddr"} {
+		err := st.runStep("uci", "set", field+"=value-secret")
+		if err == nil || !strings.Contains(err.Error(), field) || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("expected only field name in error for %s, got %v", field, err)
+		}
+	}
+}
+
+func TestBridgeWriteGuards(t *testing.T) {
+	cfg := model.BridgePageConfig{
+		Bridges: []model.BridgeRule{
+			{Name: "br-lan", PONMode: "untagged", LANMode: "untagged", LANPorts: []string{"lan1"}},
+			{Name: "br-a_b", PONMode: "vlan", PONVLAN: 85, LANMode: "untagged", LANPorts: []string{"lan2"}},
+		},
+		Management: model.ManagementConfig{BridgeName: "br-lan", IPAddr: "192.168.1.1", Netmask: "255.255.255.0"},
+	}
+	for _, tc := range []struct{ key, network string }{
+		{"br_a_b", "network.br_a_b=device\nnetwork.br_a_b.name='br-a-b'\nnetwork.br_a_b.type='bridge'"},
+		{"br_a_b", "network.br_a_b=route"},
+		{"if_br_a_b", "network.if_br_a_b=interface\nnetwork.if_br_a_b.proto='static'"},
+		{"br_lan.ports", ""},
+		{"br_lan.mtu", ""},
+		{"br_lan.macaddr", ""},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			st := NewStore(false)
+			tmp := t.TempDir()
+			st.SetPaths(filepath.Join(tmp, "init"), tmp)
+			st.SetSysupgradeConfPath(filepath.Join(tmp, "sysupgrade.conf"))
+			failed := false
+			st.SetRunner(func(name string, args ...string) (string, error) {
+				cmd := name + " " + strings.Join(args, " ")
+				if cmd == "uci show network" {
+					return tc.network, nil
+				}
+				if tc.network != "" || failed || cmd == "uci commit network" {
+					t.Fatalf("unexpected write: %s", cmd)
+				}
+				if cmd == "uci delete network."+tc.key {
+					failed = true
+					return "I/O error", fmt.Errorf("exit status 1")
+				}
+				return "", nil
+			})
+			reload, err := st.ApplyBridgeDeferred(cfg, true)
+			if reload != nil || err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("expected rejection for %s, got %v", tc.key, err)
+			}
+		})
+	}
+}
+
 func TestApplyBridge(t *testing.T) {
 	tmp := t.TempDir()
 	sysfsDir := filepath.Join(tmp, "sysfs")
@@ -142,6 +223,9 @@ network.if_old=interface
 network.if_old.proto='none'
 network.if_old.device='br-old'
 `, nil
+		}
+		if strings.HasPrefix(line, "uci delete network.br_voip.") {
+			return "uci: Entry not found\n", fmt.Errorf("exit status 1")
 		}
 		return "", nil
 	})

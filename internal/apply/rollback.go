@@ -37,10 +37,11 @@ type Manager struct {
 }
 
 type fileSnapshot struct {
-	SrcPath string      `json:"src_path"`
-	SnapKey string      `json:"snap_key"`
-	Existed bool        `json:"existed"`
-	Mode    os.FileMode `json:"mode"`
+	SrcPath    string      `json:"src_path"`
+	SnapKey    string      `json:"snap_key"`
+	Existed    bool        `json:"existed"`
+	Mode       os.FileMode `json:"mode"`
+	LinkTarget string      `json:"link_target,omitempty"`
 }
 
 type sysfsSnapshot struct {
@@ -209,6 +210,7 @@ func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.Rollbac
 	var files []fileSnapshot
 	var sysfs []sysfsSnapshot
 	var err error
+	domain := detectDomain(scope)
 	if !m.mock && !m.readOnly {
 		changes, runErr := run("uci", "changes")
 		if runErr != nil {
@@ -217,7 +219,7 @@ func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.Rollbac
 			err = errors.New("存在未提交的 UCI 变更，请先处理")
 		}
 		if err == nil {
-			files, sysfs, err = snapshot(snapDir, cfg, init, keys, sysDir)
+			files, sysfs, err = snapshot(snapDir, cfg, init, keys, sysDir, domain == "bridge" || domain == "all")
 		}
 	}
 	m.mu.Lock()
@@ -230,7 +232,7 @@ func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.Rollbac
 	st := &pendingState{
 		token:  tok,
 		scope:  scope,
-		domain: detectDomain(scope),
+		domain: domain,
 
 		files:      files,
 		sysfs:      sysfs,
@@ -243,7 +245,25 @@ func (m *Manager) BeginApplying(scope string, onRollback func()) (*model.Rollbac
 	return m.statusLocked(), nil
 }
 
-func snapshot(dir, cfg, init, keys, sysDir string) (files []fileSnapshot, sysfs []sysfsSnapshot, err error) {
+const (
+	legacyIPTVLink  = "S95iptv-mcast-iso"
+	currentIPTVLink = "S99iptv-mcast-iso"
+)
+
+func (f fileSnapshot) isBootLink() bool {
+	return f.SnapKey == legacyIPTVLink || f.SnapKey == currentIPTVLink
+}
+
+// Readlink preserves relative targets and also works for dangling links.
+func readBootLink(path string) (string, error) {
+	target, err := os.Readlink(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	return target, err
+}
+
+func snapshot(dir, cfg, init, keys, sysDir string, bridge bool) (files []fileSnapshot, sysfs []sysfsSnapshot, err error) {
 	if err = os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return
 	}
@@ -256,14 +276,28 @@ func snapshot(dir, cfg, init, keys, sysDir string) (files []fileSnapshot, sysfs 
 		}
 	}()
 
-	for _, t := range []struct{ src, key string }{
+	type source struct{ src, key string }
+	sources := []source{
 		{filepath.Join(cfg, "network"), "network"},
 		{filepath.Join(cfg, "pon"), "pon"},
 		{filepath.Join(cfg, "system"), "system"},
 		{filepath.Join(cfg, "dropbear"), "dropbear"},
 		{keys, "authorized_keys"},
 		{init, "iptv-mcast-iso"},
-	} {
+	}
+	if bridge && filepath.Base(filepath.Dir(init)) == "init.d" && filepath.Base(init) == "iptv-mcast-iso" {
+		etc := filepath.Dir(filepath.Dir(init))
+		sources = append(sources, source{filepath.Join(etc, "sysupgrade.conf"), "sysupgrade.conf"})
+		for _, name := range []string{legacyIPTVLink, currentIPTVLink} {
+			path := filepath.Join(etc, "rc.d", name)
+			target, readErr := readBootLink(path)
+			if readErr != nil {
+				return nil, nil, readErr
+			}
+			files = append(files, fileSnapshot{SrcPath: path, SnapKey: name, Existed: target != "", LinkTarget: target})
+		}
+	}
+	for _, t := range sources {
 		f := fileSnapshot{SrcPath: t.src, SnapKey: t.key}
 		info, statErr := os.Lstat(t.src)
 		if statErr == nil {
@@ -382,7 +416,7 @@ func (st *pendingState) affects(key string) bool {
 		return st.domain == "management" || st.domain == "all" || st.domain == "bridge" || st.domain == "pon"
 	case "pon":
 		return st.domain == "all" || st.domain == "pon"
-	case "iptv-mcast-iso":
+	case "iptv-mcast-iso", "sysupgrade.conf", legacyIPTVLink, currentIPTVLink:
 		return st.domain == "all" || st.domain == "bridge"
 	}
 	return false
@@ -426,6 +460,25 @@ func restoreFile(f fileSnapshot, dir string) error {
 	return os.Rename(tmp.Name(), f.SrcPath)
 }
 
+func restoreBootLink(f fileSnapshot) error {
+	current, err := readBootLink(f.SrcPath)
+	if err != nil || current == f.LinkTarget {
+		return err
+	}
+	if current != "" {
+		if err := os.Remove(f.SrcPath); err != nil {
+			return err
+		}
+	}
+	if !f.Existed {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(f.SrcPath), 0o755); err != nil {
+		return err
+	}
+	return os.Symlink(f.LinkTarget, f.SrcPath)
+}
+
 func (st *pendingState) restore(run Runner) error {
 	var errs []error
 	check := func(err error) {
@@ -439,8 +492,16 @@ func (st *pendingState) restore(run Runner) error {
 		}
 	}
 	var init string
+	// Refuse unexpected files before invoking rc.common disable, which removes links.
 	for _, f := range st.files {
-		if !st.affects(f.SnapKey) {
+		if f.isBootLink() {
+			if _, err := readBootLink(f.SrcPath); err != nil {
+				return err
+			}
+		}
+	}
+	for _, f := range st.files {
+		if !st.affects(f.SnapKey) || f.isBootLink() {
 			continue
 		}
 		if f.SnapKey == "iptv-mcast-iso" {
@@ -465,7 +526,7 @@ func (st *pendingState) restore(run Runner) error {
 			continue
 		}
 		// Uncommitted UCI changes otherwise override the restored config.
-		if f.Existed && f.SnapKey != "authorized_keys" && f.SnapKey != "iptv-mcast-iso" {
+		if f.Existed && f.SnapKey != "authorized_keys" && f.SnapKey != "iptv-mcast-iso" && f.SnapKey != "sysupgrade.conf" {
 			out, err := run("uci", "changes", f.SnapKey)
 			if err != nil {
 				check(err)
@@ -475,6 +536,11 @@ func (st *pendingState) restore(run Runner) error {
 		}
 	}
 	if st.affects("iptv-mcast-iso") {
+		for _, f := range st.files {
+			if f.isBootLink() {
+				check(restoreBootLink(f))
+			}
+		}
 		for _, ss := range st.sysfs {
 			if ss.Existed {
 				check(os.WriteFile(ss.Path, []byte(ss.Value+"\n"), 0o644))
