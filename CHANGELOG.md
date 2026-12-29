@@ -7,6 +7,8 @@
 ### 修复
 
 - 修复步骤 1 校验 `mtd_env_tool` 时误将 `fileDigests` 的 SHA256 返回值当成 MD5 比对，导致必然报「mtd_env_tool MD5 不匹配」的问题，并在失败日志中打印本地期望 MD5 便于核对。
+- 加固步骤 0 原厂备份保护：本地已存在合法 `backup/env_stock.bin` 时保留原文件不覆盖，并拒绝将已修改为 ZWRT 的 env 作为首次原厂备份写入。
+- 为步骤 3 `sysupgrade.bin` SSH 上传补齐 `BatchMode=yes` 与 `ConnectTimeout=8`，与命令执行保持一致。
 
 ## flasher-20261229 (2026-12-29)
 

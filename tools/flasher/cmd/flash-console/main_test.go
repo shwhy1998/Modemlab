@@ -368,3 +368,50 @@ func TestFileDigestsReturnsMD5ThenSHA256(t *testing.T) {
 		t.Fatalf("unexpected digest lengths: md5=%q sha256=%q", md5Hex, sha256Hex)
 	}
 }
+
+func TestSaveStockEnvSafely(t *testing.T) {
+	stockBlob, err := ubootenv.BuildEnv([][2]string{
+		{"baudrate", "115200"},
+		{"ipaddr", "192.168.1.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finalBlob, err := ubootenv.BuildZWRTEnv(stockBlob, "192.168.1.100")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	stockPath := filepath.Join(dir, "env_stock.bin")
+
+	// Reject writing an already-modified ZWRT env when no stock backup exists.
+	if _, err := saveStockEnvSafely(stockPath, finalBlob); err == nil {
+		t.Fatalf("expected error when saving ZWRT env as initial stock backup")
+	}
+
+	// First write of stock env succeeds.
+	kept, err := saveStockEnvSafely(stockPath, stockBlob)
+	if err != nil || kept {
+		t.Fatalf("initial save failed: kept=%v err=%v", kept, err)
+	}
+
+	// Second write with modified env preserves the existing valid stock backup.
+	kept, err = saveStockEnvSafely(stockPath, finalBlob)
+	if err != nil || !kept {
+		t.Fatalf("expected existing stock backup preserved: kept=%v err=%v", kept, err)
+	}
+	got, err := os.ReadFile(stockPath)
+	if err != nil || string(got) != string(stockBlob) {
+		t.Fatalf("existing stock backup was modified")
+	}
+}
+
+func TestSSHBaseArgs(t *testing.T) {
+	args := strings.Join(sshBaseArgs("192.168.1.1"), " ")
+	for _, want := range []string{"BatchMode=yes", "ConnectTimeout=8", "StrictHostKeyChecking=no", "root@192.168.1.1"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("sshBaseArgs missing %q: %s", want, args)
+		}
+	}
+}
