@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -350,5 +352,19 @@ func TestStatusSkipsProbeWhenBusy(t *testing.T) {
 	}
 	if !app.lastProbeAt.IsZero() {
 		t.Fatalf("expected status handler to skip TCP probe while busy")
+	}
+}
+
+func TestFileDigestsReturnsMD5ThenSHA256(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "sample.bin")
+	if err := os.WriteFile(p, []byte("modemlab-test"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	size, md5Hex, sha256Hex, ok := fileDigests(p)
+	if !ok || size != 13 {
+		t.Fatalf("unexpected ok/size: ok=%v size=%d", ok, size)
+	}
+	if len(md5Hex) != 32 || len(sha256Hex) != 64 || md5Hex == sha256Hex {
+		t.Fatalf("unexpected digest lengths: md5=%q sha256=%q", md5Hex, sha256Hex)
 	}
 }
