@@ -430,7 +430,8 @@ var (
 		"epon":         true,
 		"gpon":         true,
 	}
-	validIfNameRe    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,15}$`)
+	validBridgeRe    = regexp.MustCompile(`^br-[a-zA-Z0-9_-]{1,12}$`)
+	validLANPortRe   = regexp.MustCompile(`^lan[1-4]$`)
 	validNTPServerRe = regexp.MustCompile(`^[a-zA-Z0-9._:-]+$`)
 )
 
@@ -636,17 +637,21 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 		return nil, fmt.Errorf("管理网关 IP 格式非法：%q", cfg.Management.Gateway)
 	}
 	var steps []string
-	seenBridges := make(map[string]bool, len(cfg.Bridges))
+	sections := make(map[string]string, len(cfg.Bridges))
 	usedPONEndpoints := make(map[string]string, len(cfg.Bridges))
 	usedLANEndpoints := make(map[string]string, len(cfg.Bridges)*2)
 	for _, b := range cfg.Bridges {
-		if b.Name == "" || !strings.HasPrefix(b.Name, "br-") || !validIfNameRe.MatchString(b.Name) {
-			return nil, fmt.Errorf("网桥名称非法（须以 br- 开头且仅含字母数字下划线连字符）：%q", b.Name)
+		if !validBridgeRe.MatchString(b.Name) {
+			return nil, fmt.Errorf("网桥名称非法（br- 后须有 1 至 12 位字母、数字、下划线或连字符）：%q", b.Name)
 		}
-		if seenBridges[b.Name] {
-			return nil, fmt.Errorf("网桥名称重复：%q", b.Name)
+		section := sanitizeUCISectionName(b.Name)
+		if prev, exists := sections[section]; exists {
+			if prev == b.Name {
+				return nil, fmt.Errorf("网桥名称重复：%q", b.Name)
+			}
+			return nil, fmt.Errorf("网桥 %s 与 %s 的配置段名称冲突，连字符会转为下划线", prev, b.Name)
 		}
-		seenBridges[b.Name] = true
+		sections[section] = b.Name
 		if b.MTU != 0 && (b.MTU < 576 || b.MTU > 9000) {
 			return nil, fmt.Errorf("网桥 %s 的 MTU 必须在 576..9000 范围内", b.Name)
 		}
@@ -665,8 +670,8 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 		}
 		seenLocalPort := make(map[string]bool, len(b.LANPorts))
 		for _, lp := range b.LANPorts {
-			if !validIfNameRe.MatchString(lp) {
-				return nil, fmt.Errorf("网桥 %s 包含非法 LAN 端口名：%q", b.Name, lp)
+			if !validLANPortRe.MatchString(lp) {
+				return nil, fmt.Errorf("网桥 %s 仅支持 lan1 至 lan4：%q", b.Name, lp)
 			}
 			if seenLocalPort[lp] {
 				return nil, fmt.Errorf("网桥 %s 存在重复网口：%s", b.Name, lp)
@@ -698,6 +703,9 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 		usedPONEndpoints[ponEp] = b.Name
 
 		if b.McastVLAN != 0 {
+			if b.PONMode != "vlan" {
+				return nil, fmt.Errorf("网桥 %s 仅在光口 VLAN 模式下支持组播 VLAN", b.Name)
+			}
 			if !isValidVLAN(b.McastVLAN) {
 				return nil, fmt.Errorf("网桥 %s 的组播 VLAN 必须在 1..4094 范围内", b.Name)
 			}
@@ -743,8 +751,8 @@ func (s *Store) PlanBridge(cfg model.BridgePageConfig) ([]string, error) {
 		}
 	}
 
-	if cfg.Management.BridgeName == "" || !seenBridges[cfg.Management.BridgeName] {
-		return nil, fmt.Errorf("管理网桥 %q 必须存在于当前网桥列表中", cfg.Management.BridgeName)
+	if cfg.Management.BridgeName != "br-lan" || sections[sanitizeUCISectionName("br-lan")] != "br-lan" {
+		return nil, fmt.Errorf("须保留管理网桥 br-lan")
 	}
 
 	eponFlag := "N"

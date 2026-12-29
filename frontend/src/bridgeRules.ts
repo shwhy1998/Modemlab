@@ -33,17 +33,23 @@ export function validateManagement({
 
 export function validateRoutes(bridges: BridgeRule[]) {
   const routes = new Map<string, string>()
-  const names = new Set<string>()
+  const sections = new Map<string, string>()
   for (const b of bridges) {
     if (!/^br-[a-zA-Z0-9_-]{1,12}$/.test(b.name))
       return "名称须以 br- 开头，仅用字母、数字、下划线或连字符，总长不超过 15 位"
-    if (names.has(b.name)) return "网桥名称重复 · " + b.name
-    names.add(b.name)
+    const section = b.name.replaceAll("-", "_")
+    const previous = sections.get(section)
+    if (previous === b.name) return "网桥名称重复 · " + b.name
+    if (previous)
+      return `网桥 ${previous} 与 ${b.name} 的配置段名称冲突，连字符会转为下划线`
+    sections.set(section, b.name)
     if (b.mac_addr?.trim() && !validMac(b.mac_addr))
       return "自定义网桥 MAC 格式无效 · " + b.name
     if (!b.lan_ports?.length) return "请为 " + b.name + " 选择至少一个网口"
     if (!b.lan_ports.every((p) => lanPorts.includes(p)))
       return "仅支持 LAN1 至 LAN4"
+    if (b.mcast_vlan && b.pon_mode !== "vlan")
+      return "仅在光口 VLAN 模式下支持组播 VLAN · " + b.name
     if (
       (b.pon_mode === "vlan" && !validVid(b.pon_vlan)) ||
       (b.lan_mode === "vlan" && !validVid(b.lan_vlan)) ||

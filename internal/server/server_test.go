@@ -182,6 +182,40 @@ func TestBridgeDryRunValidation(t *testing.T) {
 	}
 }
 
+func TestImportNTPPresence(t *testing.T) {
+	for _, format := range []string{"direct", "envelope"} {
+		for _, tc := range []struct {
+			name, ntp   string
+			wantEnabled bool
+		}{
+			{"disabled", `,"ntp":{"enabled":false,"servers":[]}`, false},
+			{"missing", "", true},
+			{"null", `,"ntp":null`, true},
+		} {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				srv, _ := newTestServer(true, false)
+				srv.store.SaveMockNTP(model.NTPConfig{Enabled: true, Servers: []string{"time.example.org"}})
+				body := `{"pon":{"mode":"gpon"},"bridge":{"bridges":[{"name":"br-lan","pon_mode":"untagged","lan_ports":["lan1"],"lan_mode":"untagged"}],"management":{"bridge_name":"br-lan","ip_addr":"192.168.1.1","netmask":"255.255.255.0"}}` + tc.ntp + `}`
+				path := "/api/v1/system/import"
+				if format == "envelope" {
+					body = `{"dry_run":false,"bundle":` + body + `}`
+				} else {
+					path += "?dry_run=false"
+				}
+				rec := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+				var result model.ApplyResponse
+				if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || !result.Applied {
+					t.Fatalf("import failed: %d %s", rec.Code, rec.Body.String())
+				}
+				if got := srv.store.GetNTP().Enabled; got != tc.wantEnabled {
+					t.Fatalf("NTP enabled=%v, want %v", got, tc.wantEnabled)
+				}
+			})
+		}
+	}
+}
+
 func TestPONAndNTPEndpoints(t *testing.T) {
 	h := newTestHandler()
 

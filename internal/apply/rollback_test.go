@@ -4,11 +4,109 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
+
+func TestIPTVBootRollback(t *testing.T) {
+	for _, scope := range []string{"桥接配置", "配置导入", "管理网络"} {
+		t.Run(scope, func(t *testing.T) {
+			base := t.TempDir()
+			etc := filepath.Join(base, "etc")
+			init := filepath.Join(etc, "init.d", "iptv-mcast-iso")
+			conf := filepath.Join(etc, "sysupgrade.conf")
+			legacy := filepath.Join(etc, "rc.d", legacyIPTVLink)
+			current := filepath.Join(etc, "rc.d", currentIPTVLink)
+			write := func(path, value string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(init, "old")
+			if scope != "配置导入" {
+				write(conf, "/etc/custom\n")
+			}
+			m := NewManager(false, false)
+			m.SetPaths(filepath.Join(base, "snap"), filepath.Join(etc, "config"), init, filepath.Join(base, "sys"))
+			m.SetAuthKeysPath(filepath.Join(etc, "dropbear", "authorized_keys"))
+			m.SetRunner(func(name string, args ...string) (string, error) {
+				if name == "uci" && strings.Contains(strings.Join(args, " "), "sysupgrade.conf") {
+					t.Fatal("sysupgrade.conf is not a UCI package")
+				}
+				return "", nil
+			})
+			st, err := m.BeginApplying(scope, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(conf, "new")
+			write(current, "unexpected")
+			err = m.AbortApply(st.Token)
+			data, readErr := os.ReadFile(current)
+			if readErr != nil || string(data) != "unexpected" {
+				t.Fatal("unexpected regular file changed")
+			}
+			if scope == "管理网络" {
+				if data, e := os.ReadFile(conf); err != nil || e != nil || string(data) != "new" {
+					t.Fatalf("management rollback affected IPTV: %v %v %q", err, e, data)
+				}
+				return
+			}
+			if err == nil || m.Status().Phase != "failed" {
+				t.Fatal("expected retryable failure")
+			}
+			if err := os.Remove(current); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.RetryRestore(st.Token); err != nil {
+				t.Fatal(err)
+			}
+			data, readErr = os.ReadFile(conf)
+			if scope == "配置导入" {
+				if !os.IsNotExist(readErr) {
+					t.Fatal("new sysupgrade.conf survived rollback")
+				}
+			} else if readErr != nil || string(data) != "/etc/custom\n" {
+				t.Fatalf("sysupgrade.conf not restored: %v %q", readErr, data)
+			}
+
+			t.Run("links", func(t *testing.T) {
+				target := filepath.Join("..", "init.d", "iptv-mcast-iso")
+				if err := os.Symlink(target, legacy); err != nil {
+					// ERROR_PRIVILEGE_NOT_HELD is only named on Windows.
+					if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+						t.Skipf("symlink unavailable: %v", err)
+					}
+					t.Fatal(err)
+				}
+				st, err := m.BeginApplying(scope, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(legacy, current); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.AbortApply(st.Token); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.Readlink(legacy); err != nil || got != target {
+					t.Fatalf("legacy link not restored: %q %v", got, err)
+				}
+				if _, err := os.Lstat(current); !os.IsNotExist(err) {
+					t.Fatal("new link survived rollback")
+				}
+			})
+		})
+	}
+}
 
 func TestManagerFinishApplyAndTokenMismatch(t *testing.T) {
 	m := NewManager(true, false)
