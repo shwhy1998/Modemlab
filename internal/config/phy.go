@@ -54,6 +54,9 @@ func (s *Store) PreparePHY(c model.PortPHYConfig) (RuntimeChange, error) {
 		return change, errors.New("该网口无法读取 EEE 状态，禁止开启")
 	}
 	if !old.PauseKnown && c.Pause {
+		if old.PauseUnsupported {
+			return change, errors.New("该网口驱动不支持流控设置")
+		}
 		return change, errors.New("该网口无法读取流控状态，禁止开启")
 	}
 	type step struct {

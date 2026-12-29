@@ -312,7 +312,7 @@ function linkRate(speed: number) {
 function UnavailablePHY({ label }: { label: string }) {
   return (
     <div className="phy-unavailable">
-      <div>{label}<small>未读取到状态，将保留原设置。</small></div>
+      <div>{label}<small>驱动不支持或未读取到状态，将保留原设置。</small></div>
       <span>不可用</span>
     </div>
   )
