@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"modemlab/tools/flasher/internal/ubootenv"
 )
@@ -171,5 +174,181 @@ func TestIndexAndStatusHandlers(t *testing.T) {
 	}
 	if !strings.Contains(recSt.Header().Get("Content-Type"), "application/json") {
 		t.Fatalf("expected application/json Content-Type, got %q", recSt.Header().Get("Content-Type"))
+	}
+}
+
+func startMockTelnet(t *testing.T, handler func(net.Conn)) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				handler(conn)
+			}(c)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func readTelnetLine(r *bufio.Reader) (string, error) {
+	var out []byte
+	for {
+		b, err := r.ReadByte()
+		if err != nil {
+			return string(out), err
+		}
+		if b == 0xff {
+			cmd, err := r.ReadByte()
+			if err != nil {
+				return string(out), err
+			}
+			if cmd == 0xfb || cmd == 0xfc || cmd == 0xfd || cmd == 0xfe {
+				_, _ = r.ReadByte()
+			}
+			continue
+		}
+		out = append(out, b)
+		if b == '\n' {
+			return string(out), nil
+		}
+	}
+}
+
+func TestDialTelnetVariants(t *testing.T) {
+	cases := []struct {
+		name         string
+		postPassResp string
+		handleProbe  bool
+	}{
+		{
+			name:         "last_login_banner_before_prompt",
+			postPassResp: "\r\nLast login: Tue Dec 29 18:00:00 on pts/0\r\n/ # ",
+		},
+		{
+			name:         "no_trailing_space_prompt",
+			postPassResp: "\r\nroot@F7005TV3:~#",
+		},
+		{
+			name:         "ansi_colored_prompt",
+			postPassResp: "\r\n\x1b[32m/ #\x1b[0m",
+		},
+		{
+			name:         "custom_prompt_via_probe",
+			postPassResp: "\r\nF7005TV3> ",
+			handleProbe:  true,
+		},
+	}
+
+	for _, tcCase := range cases {
+		t.Run(tcCase.name, func(t *testing.T) {
+			var gotUser, gotPass string
+			addr := startMockTelnet(t, func(c net.Conn) {
+				r := bufio.NewReader(c)
+				// Split IAC sequence and include SB..SE subnegotiation
+				_, _ = c.Write([]byte{0xff, 0xfd})
+				time.Sleep(10 * time.Millisecond)
+				_, _ = c.Write([]byte{0x18, 0xff, 0xfa, 0x18, 0x01, 0xff, 0xf0})
+				_, _ = c.Write([]byte("F7005TV3 login: "))
+				gotUser, _ = readTelnetLine(r)
+				_, _ = c.Write([]byte("Password: "))
+				gotPass, _ = readTelnetLine(r)
+				_, _ = c.Write([]byte(tcCase.postPassResp))
+				if tcCase.handleProbe {
+					line, err := readTelnetLine(r)
+					if err == nil && strings.Contains(line, "LOGIN_") {
+						_, _ = c.Write([]byte("LOGIN_OK_8787\r\nF7005TV3> "))
+					}
+				}
+				// Handle exec verification
+				line, err := readTelnetLine(r)
+				if err == nil && strings.Contains(line, "uname") {
+					_, _ = c.Write([]byte("Linux\r\nDONE_MARK_8787\r\n"))
+				}
+			})
+
+			client, err := dialTelnet(addr, "root", "S3cr3tPass!")
+			if err != nil {
+				t.Fatalf("dialTelnet failed: %v", err)
+			}
+			defer client.conn.Close()
+
+			if gotUser != "root\r\n" || gotPass != "S3cr3tPass!\r\n" {
+				t.Fatalf("expected CRLF credentials, got user=%q pass=%q", gotUser, gotPass)
+			}
+			out, err := client.exec("uname", 2*time.Second)
+			if err != nil || !strings.Contains(out, "Linux") {
+				t.Fatalf("exec failed: err=%v out=%q", err, out)
+			}
+		})
+	}
+}
+
+func TestDialTelnetFailuresAndRedaction(t *testing.T) {
+	t.Run("wrong_password_redacted", func(t *testing.T) {
+		addr := startMockTelnet(t, func(c net.Conn) {
+			r := bufio.NewReader(c)
+			_, _ = c.Write([]byte("login: "))
+			_, _ = readTelnetLine(r)
+			_, _ = c.Write([]byte("Password: "))
+			_, _ = readTelnetLine(r)
+			_, _ = c.Write([]byte("MyTopSecret999\r\nLogin incorrect\r\nlogin: "))
+		})
+		_, err := dialTelnet(addr, "root", "MyTopSecret999")
+		if err == nil {
+			t.Fatalf("expected auth failure")
+		}
+		if !strings.Contains(err.Error(), "账号或密码被光猫拒绝") {
+			t.Fatalf("unexpected error message: %v", err)
+		}
+		if strings.Contains(err.Error(), "MyTopSecret999") {
+			t.Fatalf("error message leaked password: %v", err)
+		}
+	})
+
+	t.Run("eof_disconnect_reported_clearly", func(t *testing.T) {
+		addr := startMockTelnet(t, func(c net.Conn) {
+			r := bufio.NewReader(c)
+			_, _ = c.Write([]byte("login: "))
+			_, _ = readTelnetLine(r)
+			_, _ = c.Write([]byte("Password: "))
+			_, _ = readTelnetLine(r)
+			_, _ = c.Write([]byte("Too many users\r\n"))
+		})
+		_, err := dialTelnet(addr, "root", "ZteTest")
+		if err == nil {
+			t.Fatalf("expected disconnect failure")
+		}
+		if !strings.Contains(err.Error(), "连接断开") || !strings.Contains(err.Error(), "Too many users") {
+			t.Fatalf("expected disconnect reason with snippet, got: %v", err)
+		}
+	})
+}
+
+func TestStatusSkipsProbeWhenBusy(t *testing.T) {
+	app := &App{
+		baseDir:          t.TempDir(),
+		modemIP:          "127.0.0.1",
+		pcIP:             ubootenv.DefaultServerIP,
+		defaultUser:      "root",
+		busy:             true,
+		lastTelnetOnline: true,
+	}
+	h := app.handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/status: expected 200, got %d", rec.Code)
+	}
+	if !app.lastProbeAt.IsZero() {
+		t.Fatalf("expected status handler to skip TCP probe while busy")
 	}
 }

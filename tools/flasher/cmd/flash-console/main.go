@@ -38,15 +38,18 @@ type App struct {
 	defaultUser string
 	defaultPass string
 
-	mu             sync.Mutex
-	logs           []LogEntry
-	tftpConn       *net.UDPConn
-	tftpActive     bool
-	tftpStats      string
-	allowEnvUpload bool
-	uploadCh       chan []byte
-	busy           bool
-	step1OK        bool
+	mu               sync.Mutex
+	logs             []LogEntry
+	tftpConn         *net.UDPConn
+	tftpActive       bool
+	tftpStats        string
+	allowEnvUpload   bool
+	uploadCh         chan []byte
+	busy             bool
+	step1OK          bool
+	lastProbeAt      time.Time
+	lastTelnetOnline bool
+	lastSSHOnline    bool
 }
 
 type credRequest struct {
@@ -600,7 +603,105 @@ func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 
 // --- Telnet Client for Stock Modem ---
 
-type TelnetClient struct{ conn net.Conn }
+const (
+	iacStateNormal = iota
+	iacStateIAC
+	iacStateOpt
+	iacStateSB
+	iacStateSBIAC
+)
+
+var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+
+type TelnetClient struct {
+	conn     net.Conn
+	iacState int
+	iacCmd   byte
+}
+
+func stripANSI(s string) string {
+	return ansiEscapeRe.ReplaceAllString(s, "")
+}
+
+func lastNonEmptyLine(s string) string {
+	clean := strings.ReplaceAll(stripANSI(s), "\r", "\n")
+	lines := strings.Split(clean, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if trimmed := strings.TrimSpace(lines[i]); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func hasShellPrompt(out string) bool {
+	line := lastNonEmptyLine(out)
+	if line == "" {
+		return false
+	}
+	low := strings.ToLower(line)
+	if strings.HasSuffix(low, "login:") || strings.HasSuffix(low, "password:") || strings.HasSuffix(low, "username:") {
+		return false
+	}
+	last := line[len(line)-1]
+	return last == '#' || last == '$'
+}
+
+func isLoginPrompt(out string) bool {
+	line := strings.ToLower(lastNonEmptyLine(out))
+	if line == "" || strings.HasPrefix(line, "last login:") {
+		return false
+	}
+	return strings.HasSuffix(line, "login:") || strings.HasSuffix(line, "username:")
+}
+
+func isPasswordPrompt(out string) bool {
+	line := strings.ToLower(lastNonEmptyLine(out))
+	return strings.HasSuffix(line, "password:")
+}
+
+func isAuthRejected(out string) bool {
+	low := strings.ToLower(stripANSI(out))
+	for _, marker := range []string{
+		"login incorrect",
+		"login failed",
+		"authentication failed",
+		"invalid password",
+		"bad password",
+		"incorrect password",
+	} {
+		if strings.Contains(low, marker) {
+			return true
+		}
+	}
+	return isLoginPrompt(out)
+}
+
+func sanitizeTelnetSnippet(out, pass string) string {
+	s := stripANSI(out)
+	if pass != "" {
+		s = strings.ReplaceAll(s, pass, "***")
+	}
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " | ")
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 32 && r != 127 {
+			b.WriteRune(r)
+		}
+	}
+	res := strings.TrimSpace(b.String())
+	for strings.Contains(res, "  ") {
+		res = strings.ReplaceAll(res, "  ", " ")
+	}
+	if len(res) > 160 {
+		res = "..." + res[len(res)-160:]
+	}
+	if res == "" {
+		return "<无回显>"
+	}
+	return res
+}
 
 func dialTelnet(addr, user, pass string) (*TelnetClient, error) {
 	if user == "" {
@@ -611,59 +712,136 @@ func dialTelnet(addr, user, pass string) (*TelnetClient, error) {
 		return nil, err
 	}
 	tc := &TelnetClient{conn: c}
-	out, err := tc.readUntil([]string{"Login:", "login:", "# "}, 5*time.Second)
+	out, err := tc.readUntilMatch(5*time.Second, func(s string) bool {
+		return isLoginPrompt(s) || isPasswordPrompt(s) || hasShellPrompt(s)
+	})
 	if err != nil {
 		_ = c.Close()
-		return nil, fmt.Errorf("等待登录提示超时: %w", err)
+		if err == io.EOF {
+			return nil, fmt.Errorf("Telnet 连接被光猫断开（请先关闭其他 Telnet 窗口后再试；回显: %s）", sanitizeTelnetSnippet(out, pass))
+		}
+		return nil, fmt.Errorf("等待登录提示超时（回显: %s）: %w", sanitizeTelnetSnippet(out, pass), err)
 	}
-	if strings.Contains(strings.ToLower(out), "login:") {
-		_, _ = c.Write([]byte(user + "\n"))
-		out, err = tc.readUntil([]string{"Password:", "password:", "# "}, 5*time.Second)
+	if isLoginPrompt(out) {
+		if _, err := c.Write([]byte(user + "\r\n")); err != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("发送 Telnet 用户名失败: %w", err)
+		}
+		out, err = tc.readUntilMatch(5*time.Second, func(s string) bool {
+			return isPasswordPrompt(s) || hasShellPrompt(s) || isAuthRejected(s)
+		})
 		if err != nil {
 			_ = c.Close()
-			return nil, fmt.Errorf("等待密码提示超时: %w", err)
-		}
-		if strings.Contains(strings.ToLower(out), "password:") {
-			if pass == "" {
-				_ = c.Close()
-				return nil, fmt.Errorf("光猫要求输入 Telnet 密码，请在页面填写或通过 -telnet-pass 指定")
+			if err == io.EOF {
+				return nil, fmt.Errorf("发送用户名后 Telnet 连接被光猫断开（请先关闭其他 Telnet 窗口后再试；回显: %s）", sanitizeTelnetSnippet(out, pass))
 			}
-			_, _ = c.Write([]byte(pass + "\n"))
-			out, err = tc.readUntil([]string{"# ", "Login incorrect", "login:"}, 5*time.Second)
-			if err != nil || !strings.Contains(out, "# ") {
-				_ = c.Close()
-				return nil, fmt.Errorf("Telnet 登录失败，请检查账号或密码")
-			}
+			return nil, fmt.Errorf("等待密码提示超时（回显: %s）: %w", sanitizeTelnetSnippet(out, pass), err)
 		}
+	}
+	if isPasswordPrompt(out) {
+		if pass == "" {
+			_ = c.Close()
+			return nil, fmt.Errorf("光猫要求输入 Telnet 密码，请在页面填写或通过 -telnet-pass 指定")
+		}
+		if _, err := c.Write([]byte(pass + "\r\n")); err != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("发送 Telnet 密码失败: %w", err)
+		}
+		out, err = tc.readUntilMatch(3*time.Second, func(s string) bool {
+			return hasShellPrompt(s) || isAuthRejected(s)
+		})
+		if isAuthRejected(out) {
+			_ = c.Close()
+			return nil, fmt.Errorf("Telnet 登录失败，账号或密码被光猫拒绝（回显: %s）", sanitizeTelnetSnippet(out, pass))
+		}
+		if err == nil && hasShellPrompt(out) {
+			return tc, nil
+		}
+		if err != nil && !strings.Contains(err.Error(), "timeout") {
+			_ = c.Close()
+			return nil, fmt.Errorf("Telnet 登录后连接断开（请先关闭其他 Telnet 窗口后再试；回显: %s）", sanitizeTelnetSnippet(out, pass))
+		}
+		// Fallback probe for non-standard prompts or silent login shells.
+		_, _ = c.Write([]byte("echo LOGIN_\"\"OK_8787\r\n"))
+		probeOut, probeErr := tc.readUntilMatch(3*time.Second, func(s string) bool {
+			return strings.Contains(s, "LOGIN_OK_8787") || hasShellPrompt(s) || isAuthRejected(s)
+		})
+		combined := out + "\n" + probeOut
+		if isAuthRejected(combined) {
+			_ = c.Close()
+			return nil, fmt.Errorf("Telnet 登录失败，账号或密码被光猫拒绝（回显: %s）", sanitizeTelnetSnippet(combined, pass))
+		}
+		if probeErr == nil && (strings.Contains(probeOut, "LOGIN_OK_8787") || hasShellPrompt(probeOut)) {
+			return tc, nil
+		}
+		_ = c.Close()
+		if probeErr == io.EOF {
+			return nil, fmt.Errorf("Telnet 登录后连接被光猫断开（请先关闭其他 Telnet 窗口后再试；回显: %s）", sanitizeTelnetSnippet(combined, pass))
+		}
+		return nil, fmt.Errorf("Telnet 登录后等待 Shell 提示符超时（回显: %s）", sanitizeTelnetSnippet(combined, pass))
+	}
+	if isAuthRejected(out) {
+		_ = c.Close()
+		return nil, fmt.Errorf("Telnet 登录失败，账号或密码被光猫拒绝（回显: %s）", sanitizeTelnetSnippet(out, pass))
 	}
 	return tc, nil
 }
 
-func (t *TelnetClient) readUntil(substrs []string, timeout time.Duration) (string, error) {
+func (t *TelnetClient) filterIAC(data []byte, out *bytes.Buffer) {
+	for _, b := range data {
+		switch t.iacState {
+		case iacStateNormal:
+			if b == 0xff {
+				t.iacState = iacStateIAC
+			} else {
+				out.WriteByte(b)
+			}
+		case iacStateIAC:
+			switch b {
+			case 0xff:
+				out.WriteByte(0xff)
+				t.iacState = iacStateNormal
+			case 0xfb, 0xfc, 0xfd, 0xfe: // WILL, WONT, DO, DONT
+				t.iacCmd = b
+				t.iacState = iacStateOpt
+			case 0xfa: // SB
+				t.iacState = iacStateSB
+			default:
+				t.iacState = iacStateNormal
+			}
+		case iacStateOpt:
+			if t.iacCmd == 0xfd { // DO -> WONT
+				_, _ = t.conn.Write([]byte{0xff, 0xfc, b})
+			} else if t.iacCmd == 0xfb { // WILL -> DONT
+				_, _ = t.conn.Write([]byte{0xff, 0xfe, b})
+			}
+			t.iacState = iacStateNormal
+		case iacStateSB:
+			if b == 0xff {
+				t.iacState = iacStateSBIAC
+			}
+		case iacStateSBIAC:
+			if b == 0xf0 { // SE
+				t.iacState = iacStateNormal
+			} else if b != 0xff {
+				t.iacState = iacStateSB
+			}
+		}
+	}
+}
+
+func (t *TelnetClient) readUntilMatch(timeout time.Duration, match func(string) bool) (string, error) {
 	var out bytes.Buffer
 	buf := make([]byte, 4096)
 	dl := time.Now().Add(timeout)
 	for time.Now().Before(dl) {
-		_ = t.conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+		_ = t.conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 		n, err := t.conn.Read(buf)
 		if n > 0 {
-			for i := 0; i < n; i++ {
-				if buf[i] == 0xff && i+2 < n {
-					if buf[i+1] == 0xfd {
-						_, _ = t.conn.Write([]byte{0xff, 0xfc, buf[i+2]})
-					} else if buf[i+1] == 0xfb {
-						_, _ = t.conn.Write([]byte{0xff, 0xfe, buf[i+2]})
-					}
-					i += 2
-					continue
-				}
-				out.WriteByte(buf[i])
-			}
+			t.filterIAC(buf[:n], &out)
 			s := out.String()
-			for _, sub := range substrs {
-				if strings.Contains(s, sub) {
-					return s, nil
-				}
+			if match(s) {
+				return s, nil
 			}
 		}
 		if err != nil {
@@ -673,11 +851,22 @@ func (t *TelnetClient) readUntil(substrs []string, timeout time.Duration) (strin
 			return out.String(), err
 		}
 	}
-	return out.String(), fmt.Errorf("timeout waiting for %v", substrs)
+	return out.String(), fmt.Errorf("timeout waiting for telnet response")
+}
+
+func (t *TelnetClient) readUntil(substrs []string, timeout time.Duration) (string, error) {
+	return t.readUntilMatch(timeout, func(s string) bool {
+		for _, sub := range substrs {
+			if strings.Contains(s, sub) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (t *TelnetClient) exec(cmd string, timeout time.Duration) (string, error) {
-	_, err := t.conn.Write([]byte(cmd + "; echo DONE_\"\"MARK_8787\n"))
+	_, err := t.conn.Write([]byte(cmd + "; echo DONE_\"\"MARK_8787\r\n"))
 	if err != nil {
 		return "", err
 	}
@@ -733,6 +922,7 @@ func (a *App) runStep0PrepareEnv(user, pass string) error {
 	a.logf("INFO", "步骤 0：正在通过 Telnet 连接光猫 %s:23 ...", a.modemIP)
 	tc, err := dialTelnet(a.modemIP+":23", user, pass)
 	if err != nil {
+		a.logf("ERR", "步骤 0 连接失败: %v", err)
 		return err
 	}
 	defer tc.conn.Close()
@@ -881,6 +1071,7 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 	a.logf("INFO", "正在通过 Telnet 连接光猫 %s:23 ...", a.modemIP)
 	tc, err := dialTelnet(a.modemIP+":23", user, pass)
 	if err != nil {
+		a.logf("ERR", "步骤 1 连接失败: %v", err)
 		return err
 	}
 	defer tc.conn.Close()
@@ -975,9 +1166,10 @@ func (a *App) runStep2Reboot(user, pass string) error {
 	a.logf("INFO", "发送 reboot 指令给光猫（重启后将自动从本机拉取 test.itb）...")
 	tc, err := dialTelnet(a.modemIP+":23", user, pass)
 	if err != nil {
+		a.logf("ERR", "步骤 2 连接失败: %v", err)
 		return fmt.Errorf("连接 Telnet 失败: %w", err)
 	}
-	_, _ = tc.conn.Write([]byte("reboot\n"))
+	_, _ = tc.conn.Write([]byte("reboot\r\n"))
 	time.Sleep(500 * time.Millisecond)
 	_ = tc.conn.Close()
 	a.logf("OK", "reboot 已发送！请观察上方 TFTP 传输状态，约 30–60 秒后 SSH (%s:22) 变绿即可执行步骤 3", a.modemIP)
@@ -1090,13 +1282,30 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.mu.Lock()
+	busy := a.busy
+	needProbe := !busy && (a.lastProbeAt.IsZero() || time.Since(a.lastProbeAt) >= 5*time.Second)
+	telnetOnline := a.lastTelnetOnline
+	sshOnline := a.lastSSHOnline
+	a.mu.Unlock()
+
+	if needProbe {
+		telnetOnline = tcpReachable(a.modemIP+":23", 400*time.Millisecond)
+		sshOnline = tcpReachable(a.modemIP+":22", 400*time.Millisecond)
+		a.mu.Lock()
+		a.lastTelnetOnline = telnetOnline
+		a.lastSSHOnline = sshOnline
+		a.lastProbeAt = time.Now()
+		a.mu.Unlock()
+	}
+
+	a.mu.Lock()
 	resp := map[string]any{
 		"pc_ip":          a.pcIP,
 		"modem_ip":       a.modemIP,
 		"local_ips":      ips,
 		"has_static_ip":  hasStatic,
-		"telnet_online":  tcpReachable(a.modemIP+":23", 400*time.Millisecond),
-		"ssh_online":     tcpReachable(a.modemIP+":22", 400*time.Millisecond),
+		"telnet_online":  telnetOnline,
+		"ssh_online":     sshOnline,
 		"tftp_active":    a.tftpActive,
 		"tftp_stats":     a.tftpStats,
 		"busy":           a.busy,
