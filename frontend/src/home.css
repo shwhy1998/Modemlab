@@ -357,6 +357,9 @@
 }
 
 .home {
+  width: 100%;
+  max-width: 1400px;
+  margin-inline: auto;
   background: var(--paper);
   color: var(--ink);
   font: inherit;
