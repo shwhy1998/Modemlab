@@ -64,10 +64,10 @@ go build -trimpath -ldflags="-s -w" -o dist/modemlab-linux-arm64 ./cmd/modemlab
 
 - **控制台独立发版（`vX.Y.Z`，Latest）**：日常 Web 控制台迭代仅发布 `modemlab-linux-arm64` 与 `SHA256SUMS.txt`，在光猫网页「系统维护 → 固件与热更新」上传即可 2 秒原子热更，光猫不重启、宽带与 IPTV 零中断。
 - **刷机工具独立发版（`flasher-*`）**：发布 `flash-console-windows-amd64.exe`、`mtd-env-tool-linux-arm64` 与 `SHA256SUMS.txt`（免拆机首刷与环境备份工具套件，独立维护发版，不再随固件包重复携带）。
-- **整机固件云编译（`f7005tv3-*`）**：由 GitHub Actions（`.github/workflows/build-f7005tv3.yml`）基于 `fxfall/ZWRT`（`zte_f7005tv3`）按需触发构建，仅包含固件镜像与内嵌版控制台：
+- **整机固件云编译（`f7005tv3-*`）**：由 GitHub Actions（`.github/workflows/build-f7005tv3.yml`）基于 `fxfall/ZWRT`（`zte_f7005tv3`）按需触发构建并在 `main` 默认自动发布纯固件 Release（已内置 `Modemlab`，不再单独附带 `modemlab-linux-arm64` 或刷机工具）：
   - `zwrt-zte-zx279133-zte_f7005tv3-initramfs.itb` / `test.itb`（内存试跑 / TFTP 首刷版）
   - `zwrt-zte-zx279133-zte_f7005tv3-squashfs-sysupgrade.bin`（正式刷入闪存版）
-  - `modemlab-linux-arm64` 与 `sha256sums.txt`
+  - `sha256sums.txt`
 
 ## 致谢（Credits）
 

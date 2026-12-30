@@ -11,7 +11,7 @@ on:
         description: 'Publish GitHub Release (only allowed on main)'
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -316,7 +316,6 @@ jobs:
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/
           cp "$TARGET_DIR"/*f7005tv3*sysupgrade*.bin release_out/
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/test.itb
-          cp modemlab_bin/modemlab release_out/modemlab-linux-arm64
           cd release_out
           sha256sum * > sha256sums.txt
           ls -lh
@@ -343,6 +342,7 @@ jobs:
           - Target profile: \`zte_f7005tv3\` (ZTE ZXHN F7005TV3, HW V3.1, vid=4)
           - Mode: Slim pure-bridge firmware with embedded \`Modemlab\` (\`:80\`) and \`dropbear\`
           - Stripped packages: \`LuCI\`, \`uhttpd\`, \`rpcd\`, \`firewall4\`, \`dnsmasq\`, \`odhcpd\`, \`ppp\`
+          - 控制台独立二进制（\`modemlab-linux-arm64\`）请在 \`Latest\`（\`vX.Y.Z\`）Release 单独下载（固件已内置）
           - 首次免拆机刷机请另行从最新 \`flasher-*\` 独立 Release 下载刷机工具套件（\`flash-console-windows-amd64.exe\` 与 \`mtd-env-tool-linux-arm64\`）
 
           ### SHA256
