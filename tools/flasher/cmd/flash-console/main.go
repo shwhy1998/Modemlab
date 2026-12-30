@@ -7,11 +7,13 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -300,6 +302,16 @@ func (a *App) startTFTP() error {
 	return nil
 }
 
+func (a *App) isTFTPActive() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.tftpActive
+}
+
+func sameUDPAddr(a, b *net.UDPAddr) bool {
+	return a != nil && b != nil && a.Port == b.Port && a.IP.Equal(b.IP)
+}
+
 func (a *App) stopTFTP() {
 	a.mu.Lock()
 	if a.tftpConn != nil {
@@ -438,13 +450,31 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 	if hasOpt {
 		pkt := append([]byte{0, 6}, oack.Bytes()...)
 		acked := false
-		for retry := 0; retry < 5; retry++ {
+		for retry := 0; retry < 5 && !acked; retry++ {
 			_, _ = tx.WriteToUDP(pkt, raddr)
-			_ = tx.SetReadDeadline(time.Now().Add(2 * time.Second))
-			n, _, err := tx.ReadFromUDP(ackBuf)
-			if err == nil && n >= 4 && binary.BigEndian.Uint16(ackBuf[0:2]) == 4 && binary.BigEndian.Uint16(ackBuf[2:4]) == 0 {
-				acked = true
-				break
+			retryDeadline := time.Now().Add(2 * time.Second)
+			for {
+				_ = tx.SetReadDeadline(retryDeadline)
+				n, from, err := tx.ReadFromUDP(ackBuf)
+				if err != nil {
+					break
+				}
+				if !sameUDPAddr(from, raddr) {
+					sendTFTPError(tx, from, 5, "unknown transfer ID")
+					continue
+				}
+				if n < 4 {
+					continue
+				}
+				op := binary.BigEndian.Uint16(ackBuf[0:2])
+				if op == 5 {
+					a.logf("ERR", "TFTP 客户端拒绝 OACK: %s", string(bytes.TrimRight(ackBuf[4:n], "\x00")))
+					return
+				}
+				if op == 4 && binary.BigEndian.Uint16(ackBuf[2:4]) == 0 {
+					acked = true
+					break
+				}
 			}
 		}
 		if !acked {
@@ -467,13 +497,31 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 		copy(pkt[4:], chunk)
 
 		acked := false
-		for retry := 0; retry < 8; retry++ {
+		for retry := 0; retry < 8 && !acked; retry++ {
 			_, _ = tx.WriteToUDP(pkt, raddr)
-			_ = tx.SetReadDeadline(time.Now().Add(2 * time.Second))
-			n, _, err := tx.ReadFromUDP(ackBuf)
-			if err == nil && n >= 4 && binary.BigEndian.Uint16(ackBuf[0:2]) == 4 && binary.BigEndian.Uint16(ackBuf[2:4]) == block {
-				acked = true
-				break
+			retryDeadline := time.Now().Add(2 * time.Second)
+			for {
+				_ = tx.SetReadDeadline(retryDeadline)
+				n, from, err := tx.ReadFromUDP(ackBuf)
+				if err != nil {
+					break
+				}
+				if !sameUDPAddr(from, raddr) {
+					sendTFTPError(tx, from, 5, "unknown transfer ID")
+					continue
+				}
+				if n < 4 {
+					continue
+				}
+				op := binary.BigEndian.Uint16(ackBuf[0:2])
+				if op == 5 {
+					a.logf("ERR", "TFTP 客户端上报错误中止 %s: %s", reqFile, string(bytes.TrimRight(ackBuf[4:n], "\x00")))
+					return
+				}
+				if op == 4 && binary.BigEndian.Uint16(ackBuf[2:4]) == block {
+					acked = true
+					break
+				}
 			}
 		}
 		if !acked {
@@ -482,8 +530,12 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 		}
 		offset = end
 		if block%1024 == 0 || len(chunk) < blkSize {
+			pct := 100.0
+			if len(data) > 0 {
+				pct = float64(offset) * 100 / float64(len(data))
+			}
 			a.mu.Lock()
-			a.tftpStats = fmt.Sprintf("正在发送 %s: %.1f%% (%d / %d B)", reqFile, float64(offset)*100/float64(len(data)), offset, len(data))
+			a.tftpStats = fmt.Sprintf("正在发送 %s: %.1f%% (%d / %d B)", reqFile, pct, offset, len(data))
 			a.mu.Unlock()
 		}
 		if len(chunk) < blkSize {
@@ -548,12 +600,17 @@ func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 	var received bytes.Buffer
 	var expectBlock uint16 = 1
 	buf := make([]byte, blkSize+64)
+	blockDeadline := time.Now().Add(8 * time.Second)
 	for {
-		_ = tx.SetReadDeadline(time.Now().Add(8 * time.Second))
-		n, _, err := tx.ReadFromUDP(buf)
+		_ = tx.SetReadDeadline(blockDeadline)
+		n, from, err := tx.ReadFromUDP(buf)
 		if err != nil {
 			a.logf("ERR", "TFTP 接收 env_stock.bin 超时或失败: %v", err)
 			return
+		}
+		if !sameUDPAddr(from, raddr) {
+			sendTFTPError(tx, from, 5, "unknown transfer ID")
+			continue
 		}
 		if n < 4 {
 			continue
@@ -585,6 +642,7 @@ func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 			break
 		}
 		expectBlock++
+		blockDeadline = time.Now().Add(8 * time.Second)
 	}
 
 	data := received.Bytes()
@@ -927,7 +985,7 @@ func (a *App) runStep0PrepareEnv(user, pass string) error {
 		a.mu.Unlock()
 	}()
 
-	if !a.tftpActive {
+	if !a.isTFTPActive() {
 		if err := a.startTFTP(); err != nil {
 			return err
 		}
@@ -1051,7 +1109,7 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 		targetName = "env_stock.bin"
 	}
 
-	if !a.tftpActive {
+	if !a.isTFTPActive() {
 		if err := a.startTFTP(); err != nil {
 			return err
 		}
@@ -1182,7 +1240,7 @@ func (a *App) runStep2Reboot(user, pass string) error {
 	if itb == "" {
 		return fmt.Errorf("未找到 test.itb / *f7005tv3*.itb，请先放到 firmware 目录")
 	}
-	if !a.tftpActive {
+	if !a.isTFTPActive() {
 		if err := a.startTFTP(); err != nil {
 			return err
 		}
@@ -1198,6 +1256,55 @@ func (a *App) runStep2Reboot(user, pass string) error {
 	_ = tc.conn.Close()
 	a.logf("OK", "reboot 已发送！请观察上方 TFTP 传输状态，约 30–60 秒后 SSH (%s:22) 变绿即可执行步骤 3", a.modemIP)
 	return nil
+}
+
+func isExpectedSysupgradeResult(out string, err error) error {
+	low := strings.ToLower(out)
+	failMarkers := []string{
+		"image check failed",
+		"invalid image",
+		"not supported",
+		"no such file",
+		"metadata not found",
+		"cannot open",
+		"checksum",
+		"corrupted",
+	}
+	hasFail := false
+	for _, m := range failMarkers {
+		if strings.Contains(low, m) {
+			hasFail = true
+			break
+		}
+	}
+	if err == nil {
+		if hasFail && !strings.Contains(low, "commencing upgrade") {
+			return fmt.Errorf("sysupgrade 执行失败: %s", strings.TrimSpace(out))
+		}
+		return nil
+	}
+	if hasFail {
+		return fmt.Errorf("sysupgrade 执行失败: %v (%s)", err, strings.TrimSpace(out))
+	}
+	var exitErr *exec.ExitError
+	isSSHDisconnect := errors.As(err, &exitErr) && exitErr.ExitCode() == 255
+	disconnectMarkers := []string{
+		"commencing upgrade",
+		"sending term",
+		"sending kill",
+		"performing system upgrade",
+		"closed by remote host",
+		"connection reset",
+	}
+	for _, m := range disconnectMarkers {
+		if strings.Contains(low, m) {
+			return nil
+		}
+	}
+	if isSSHDisconnect {
+		return nil
+	}
+	return fmt.Errorf("sysupgrade 返回异常: %v (%s)", err, strings.TrimSpace(out))
 }
 
 func (a *App) runStep3Sysupgrade() error {
@@ -1234,15 +1341,8 @@ func (a *App) runStep3Sysupgrade() error {
 	}
 	a.logf("OK", "分区表核对 100%% 匹配 (mtd2=4M, mtd6=16M kernel, mtd7=216M ubi)")
 
-	a.logf("INFO", "解除自动挂载 UBI 并格式化 /dev/mtd7 ...")
-	fmtOut, err := a.sshRun("ubidetach -m 7 2>/dev/null || true; ubiformat /dev/mtd7 -y")
-	if err != nil {
-		a.logf("ERR", "ubiformat 失败: %v\n%s", err, fmtOut)
-		return fmt.Errorf("ubiformat 失败")
-	}
-	a.logf("OK", "mtd7 UBI 格式化完成")
-
-	a.logf("INFO", "上传正式固件至光猫 /tmp/sysupgrade.bin ...")
+	a.logf("INFO", "上传正式固件至光猫 /tmp/sysupgrade.bin（尚未触碰 mtd7）...")
+	_, _ = a.sshRun("rm -f /tmp/sysupgrade.bin")
 	inFile, err := os.Open(sysBin)
 	if err != nil {
 		return err
@@ -1253,17 +1353,35 @@ func (a *App) runStep3Sysupgrade() error {
 	upOut, err := upCmd.CombinedOutput()
 	_ = inFile.Close()
 	if err != nil {
-		return fmt.Errorf("上传 sysupgrade.bin 失败: %v (%s)", err, string(upOut))
+		return fmt.Errorf("上传 sysupgrade.bin 失败（未动闪存）: %v (%s)", err, string(upOut))
 	}
 
 	chkOut, err := a.sshRun("sha256sum /tmp/sysupgrade.bin")
 	if err != nil || !strings.Contains(strings.ToLower(chkOut), localSHA) {
-		return fmt.Errorf("光猫端 sysupgrade.bin SHA256 校验失败: %s", chkOut)
+		return fmt.Errorf("光猫端 sysupgrade.bin SHA256 校验失败（未动闪存）: %s", chkOut)
 	}
 	a.logf("OK", "光猫端 sysupgrade.bin SHA256 核对一致 (%s)", localSHA[:16])
 
+	a.logf("INFO", "执行 sysupgrade -T 镜像兼容性预检...")
+	if testOut, err := a.sshRun("sysupgrade -T /tmp/sysupgrade.bin"); err != nil {
+		a.logf("ERR", "镜像兼容性预检失败（未动闪存）: %v\n%s", err, strings.TrimSpace(testOut))
+		return fmt.Errorf("镜像兼容性预检失败（未动闪存）: %s", strings.TrimSpace(testOut))
+	}
+	a.logf("OK", "镜像兼容性预检通过，开始格式化 /dev/mtd7 ...")
+
+	fmtOut, err := a.sshRun("ubidetach -m 7 2>/dev/null || true; ubiformat /dev/mtd7 -y")
+	if err != nil {
+		a.logf("ERR", "ubiformat 失败: %v\n%s", err, fmtOut)
+		return fmt.Errorf("ubiformat 失败")
+	}
+	a.logf("OK", "mtd7 UBI 格式化完成")
+
 	a.logf("INFO", "执行 sysupgrade -n /tmp/sysupgrade.bin（SSH 断开属正常现象，切勿断电！）...")
-	suOut, _ := a.sshRun("sysupgrade -n /tmp/sysupgrade.bin")
+	suOut, err := a.sshRun("sysupgrade -n /tmp/sysupgrade.bin")
+	if checkErr := isExpectedSysupgradeResult(suOut, err); checkErr != nil {
+		a.logf("ERR", "%v", checkErr)
+		return checkErr
+	}
 	a.logf("OK", "sysupgrade 已触发，请勿断电！等待 30–60 秒后访问 http://%s 打开 Modemlab 控制台。输出: %s", a.modemIP, strings.TrimSpace(suOut))
 	return nil
 }
@@ -1357,12 +1475,33 @@ func jsonReply(w http.ResponseWriter, err error) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 }
 
+func isAllowedOrigin(origin string) bool {
+	if strings.TrimSpace(origin) == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
 func requirePOST(fn http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "仅支持 POST 请求"})
+			return
+		}
+		if !isAllowedOrigin(r.Header.Get("Origin")) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "拒绝跨站请求"})
 			return
 		}
 		fn(w, r)
@@ -1452,49 +1591,52 @@ const indexHTML = `<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="st-busy" class="banner" style="display:none;"><strong>任务执行中，请等待完成，切勿断电或重复点击…</strong></div>
+
   <div class="grid">
     <div class="card"><div class="stat-label">电脑静态 IP</div><div id="st-ip" class="stat-val">检测中...</div></div>
     <div class="card"><div class="stat-label">光猫状态</div><div id="st-modem" class="stat-val">检测中...</div></div>
     <div class="card"><div class="stat-label">环境变量 (env_final / env_stock)</div><div id="st-env" class="stat-val">检测中...</div></div>
+    <div class="card"><div class="stat-label">安全写工具 (mtd_env_tool)</div><div id="st-tool" class="stat-val">检测中...</div></div>
     <div class="card"><div class="stat-label">固件 (test.itb / sysupgrade)</div><div id="st-fw" class="stat-val">检测中...</div></div>
   </div>
 
   <div class="card">
     <div class="step-title">内置 TFTP 服务端（UDP 69）</div>
     <div id="st-tftp" class="step-desc">检测中...</div>
-    <button onclick="callApi('/api/tftp/start')">启动 TFTP</button>
-    <button class="sec" onclick="callApi('/api/tftp/stop')">停止 TFTP</button>
+    <button data-action="1" onclick="callApi('/api/tftp/start')">启动 TFTP</button>
+    <button data-action="1" class="sec" onclick="callApi('/api/tftp/stop')">停止 TFTP</button>
   </div>
 
   <div class="card">
     <div class="step-title">步骤 0：备份原厂 env 并合成 env_final.bin</div>
     <div class="step-desc">校验原厂 <code>/proc/mtd</code> 后通过 <code>mtd_debug read</code> 备份 Block 20（128 KiB），经受限 TFTP 上传校验 CRC32 与 MD5，保存至 <code>backup/env_stock.bin</code> 并自动生成 <code>env_final.bin</code>（仅修改 <code>serverip</code> / <code>mtdparts</code> / <code>bootcmd</code>）。</div>
-    <button onclick="confirmCall('确认读取并备份原厂 env 并合成 env_final.bin？', '/api/step0/prepare-env', true)">执行步骤 0：备份并合成 env</button>
+    <button data-action="1" onclick="confirmCall('确认读取并备份原厂 env 并合成 env_final.bin？', '/api/step0/prepare-env', true)">执行步骤 0：备份并合成 env</button>
   </div>
 
   <div class="card">
     <div class="step-title">步骤 1：写入并双重校验 env_final.bin（mtd1 @ 0x280000）</div>
     <div class="step-desc">校验 <code>env_final.bin</code>（CRC32、<code>mtdparts</code>、<code>bootcmd</code>）与 <code>mtd_env_tool</code> 后精准擦写 128 KiB，并使用原厂 <code>mtd_debug read</code> 二次独立复核；异常时请勿重启并一键回退。</div>
-    <button onclick="confirmCall('确认向光猫 mtd1 0x280000 写入 env_final.bin？', '/api/step1/write-env', true)">执行步骤 1：写入并校验 env</button>
-    <button class="danger" onclick="confirmCall('确认写回原厂 env_stock.bin？', '/api/step1/restore-env', true)">紧急回退：恢复 env_stock.bin</button>
+    <button data-action="1" onclick="confirmCall('确认向光猫 mtd1 0x280000 写入 env_final.bin？', '/api/step1/write-env', true)">执行步骤 1：写入并校验 env</button>
+    <button data-action="1" class="danger" onclick="confirmCall('确认写回原厂 env_stock.bin？', '/api/step1/restore-env', true)">紧急回退：恢复 env_stock.bin</button>
   </div>
 
   <div class="card">
     <div class="step-title">步骤 2：重启光猫并通过 TFTP 引导 test.itb</div>
     <div class="step-desc">确认步骤 1 通过、TFTP 运行中且 <code>test.itb</code> 就绪后点击。约 30–60 秒后上方状态变为 <strong>ZWRT SSH 在线</strong> 即可继续步骤 3。</div>
-    <button onclick="confirmCall('确认重启光猫并从 TFTP 引导 test.itb？', '/api/step2/reboot', true)">执行步骤 2：重启并引导内存版</button>
+    <button data-action="1" onclick="confirmCall('确认重启光猫并从 TFTP 引导 test.itb？', '/api/step2/reboot', true)">执行步骤 2：重启并引导内存版</button>
   </div>
 
   <div class="card">
-    <div class="step-title">步骤 3：核对分区、格式化 mtd7 并刷入正式固件（sysupgrade -n）</div>
-    <div class="step-desc">核对 <code>/proc/mtd</code>（<code>mtd2=4M, mtd6=16M, mtd7=216M ubi</code>）→ <code>ubidetach -m 7</code> → <code>ubiformat /dev/mtd7 -y</code> → 上传并校验 SHA256 → <code>sysupgrade -n</code>。</div>
-    <button onclick="confirmCall('确认格式化 mtd7 并刷入正式固件？', '/api/step3/sysupgrade', false)">执行步骤 3：刷入正式固件</button>
+    <div class="step-title">步骤 3：核对分区、上传预检并刷入正式固件（sysupgrade -n）</div>
+    <div class="step-desc">核对 <code>/proc/mtd</code>（<code>mtd2=4M, mtd6=16M, mtd7=216M ubi</code>）→ 上传并校验 SHA256 → <code>sysupgrade -T</code> 预检 → <code>ubidetach -m 7</code> 与 <code>ubiformat /dev/mtd7 -y</code> → <code>sysupgrade -n</code>。</div>
+    <button data-action="1" onclick="confirmCall('确认校验上传、格式化 mtd7 并刷入正式固件？', '/api/step3/sysupgrade', false)">执行步骤 3：刷入正式固件</button>
   </div>
 
   <div class="card">
     <div class="step-title">步骤 4：进入 Modemlab 完成配置</div>
     <div class="step-desc">
-      正式系统启动后访问 <code>http://192.168.1.1</code>（Modemlab 控制台），在「光口认证」填写您宽带的 LOID/SN 与制式，在「通道转发」配置宽带与 IPTV 二层桥接通道，插回光纤并将主路由接至 <strong>2.5G 口 (lan1)</strong>。
+      纯桥接固件已禁用 DHCP，请保持电脑静态 IP（如 <code>192.168.1.100/24</code>）访问 <code>http://192.168.1.1</code>（默认 <code>root</code> 空密码直接登录）。在「光口认证」填写宽带 LOID/SN 与制式，在「通道转发」配置宽带与 IPTV 二层桥接通道，插回光纤并将主路由接至 <strong>2.5G 口 (lan1)</strong>；后续控制台升级可直接在网页「系统维护 → 固件与热更新」完成。
     </div>
   </div>
 
@@ -1528,10 +1670,14 @@ async function callApi(url, withCreds) {
 function confirmCall(msg, url, withCreds) {
   if (confirm(msg)) callApi(url, withCreds);
 }
+let lastLogSig = '';
+let logsLoaded = false;
 async function refresh() {
   try {
     const r = await fetch('/api/status');
     const s = await r.json();
+    document.getElementById('st-busy').style.display = s.busy ? '' : 'none';
+    document.querySelectorAll('button[data-action]').forEach(btn => { btn.disabled = !!s.busy; });
     document.getElementById('st-ip').innerHTML = s.has_static_ip
       ? '<span class="ok">已就绪 (' + esc(s.pc_ip) + ')</span>'
       : '<span class="warn">未配置 ' + esc(s.pc_ip) + ' (当前: ' + esc((s.local_ips || []).join(', ')) + ')</span>';
@@ -1546,15 +1692,31 @@ async function refresh() {
     } else {
       document.getElementById('st-env').innerHTML = '<span class="warn">待执行步骤 0</span>';
     }
-    document.getElementById('st-fw').innerHTML = (s.test_itb_ok && s.sysupgrade_ok)
-      ? '<span class="ok">已就绪 (' + esc(s.test_itb) + ')</span>'
-      : '<span class="warn">待放入 firmware 目录</span>';
+    document.getElementById('st-tool').innerHTML = s.env_tool_ok
+      ? '<span class="ok">已就绪</span>'
+      : '<span class="err">缺少 mtd-env-tool-linux-arm64</span>';
+    const fwParts = [];
+    fwParts.push(s.test_itb_ok
+      ? '<span class="ok">test.itb 就绪</span>'
+      : '<span class="warn">缺 test.itb</span>');
+    fwParts.push(s.sysupgrade_ok
+      ? '<span class="ok">sysupgrade 就绪</span>'
+      : '<span class="warn">缺 sysupgrade.bin</span>');
+    document.getElementById('st-fw').innerHTML = fwParts.join(' / ');
     document.getElementById('st-tftp').innerHTML = s.tftp_active
       ? '<span class="ok">运行中</span> — ' + esc(s.tftp_stats)
       : '<span class="warn">未启动</span>';
-    const lb = document.getElementById('logbox');
-    lb.innerHTML = (s.logs || []).map(l => '<div class="L-' + esc(l.level) + '">[' + esc(l.time) + '] [' + esc(l.level) + '] ' + esc(l.msg) + '</div>').join('');
-    lb.scrollTop = lb.scrollHeight;
+    const logs = s.logs || [];
+    const lastEntry = logs.length ? logs[logs.length - 1] : null;
+    const sig = logs.length + '|' + (lastEntry ? (lastEntry.time + lastEntry.level + lastEntry.msg) : '');
+    if (sig !== lastLogSig) {
+      const lb = document.getElementById('logbox');
+      const nearBottom = !logsLoaded || (lb.scrollHeight - lb.scrollTop - lb.clientHeight <= 24);
+      lb.innerHTML = logs.map(l => '<div class="L-' + esc(l.level) + '">[' + esc(l.time) + '] [' + esc(l.level) + '] ' + esc(l.msg) + '</div>').join('');
+      if (nearBottom) lb.scrollTop = lb.scrollHeight;
+      lastLogSig = sig;
+      logsLoaded = true;
+    }
   } catch (e) {}
 }
 refresh();
@@ -1574,21 +1736,98 @@ func openBrowser(url string) {
 	}
 }
 
-func defaultWorkDir() string {
-	exe, err := os.Executable()
-	if err == nil {
-		exeDir := filepath.Dir(exe)
-		if _, statErr := os.Stat(filepath.Join(exeDir, "env_final.bin")); statErr == nil {
-			return exeDir
+func dirHasFlasherAssets(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	known := map[string]bool{
+		"env_final.bin":            true,
+		"env_stock.bin":            true,
+		"mtd_env_tool":             true,
+		"mtd-env-tool-linux-arm64": true,
+		"test.itb":                 true,
+		"sysupgrade.bin":           true,
+		"firmware":                 true,
+		"backup":                   true,
+		"tools":                    true,
+	}
+	for _, e := range entries {
+		low := strings.ToLower(e.Name())
+		if known[low] {
+			return true
 		}
-		if _, statErr := os.Stat(filepath.Join(exeDir, "firmware")); statErr == nil {
-			return exeDir
+		if e.IsDir() {
+			continue
+		}
+		if strings.Contains(low, "f7005tv3") && (strings.HasSuffix(low, ".itb") || (strings.Contains(low, "sysupgrade") && strings.HasSuffix(low, ".bin"))) {
+			return true
 		}
 	}
-	if wd, err := os.Getwd(); err == nil {
+	return false
+}
+
+func isWindowsSystemDir(dir, sysRoot string) bool {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(sysRoot) == "" {
+		return false
+	}
+	cleanDir := strings.ToLower(filepath.Clean(dir))
+	cleanRoot := strings.ToLower(filepath.Clean(sysRoot))
+	for _, sub := range []string{"system32", "syswow64"} {
+		if cleanDir == filepath.Join(cleanRoot, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTempBuildDir(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	cleanDir := filepath.Clean(dir)
+	cleanTmp := filepath.Clean(os.TempDir())
+	if runtime.GOOS == "windows" {
+		cleanDir = strings.ToLower(cleanDir)
+		cleanTmp = strings.ToLower(cleanTmp)
+	}
+	if cleanDir == cleanTmp {
+		return true
+	}
+	sep := string(filepath.Separator)
+	if !strings.HasSuffix(cleanTmp, sep) {
+		cleanTmp += sep
+	}
+	return strings.HasPrefix(cleanDir, cleanTmp)
+}
+
+func resolveDefaultWorkDir(exeDir, wd, sysRoot string) string {
+	if exeDir != "" && dirHasFlasherAssets(exeDir) {
+		return exeDir
+	}
+	if exeDir != "" && !isTempBuildDir(exeDir) && (wd == "" || isWindowsSystemDir(wd, sysRoot) || !dirHasFlasherAssets(wd)) {
+		return exeDir
+	}
+	if wd != "" {
 		return wd
 	}
 	return "."
+}
+
+func defaultWorkDir() string {
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
+	}
+	wd, _ := os.Getwd()
+	sysRoot := os.Getenv("SystemRoot")
+	if sysRoot == "" {
+		sysRoot = os.Getenv("WINDIR")
+	}
+	return resolveDefaultWorkDir(exeDir, wd, sysRoot)
 }
 
 func main() {
