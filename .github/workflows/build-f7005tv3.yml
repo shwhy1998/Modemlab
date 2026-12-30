@@ -49,8 +49,6 @@ jobs:
           go test -count=1 ./...
           mkdir -p modemlab_bin
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/modemlab ./cmd/modemlab
-          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/mtd-env-tool-linux-arm64 ./tools/flasher/cmd/mtd-env-tool
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o modemlab_bin/flash-console-windows-amd64.exe ./tools/flasher/cmd/flash-console
           ls -lh modemlab_bin/
 
       - name: Free disk space on runner
@@ -319,8 +317,6 @@ jobs:
           cp "$TARGET_DIR"/*f7005tv3*sysupgrade*.bin release_out/
           cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/test.itb
           cp modemlab_bin/modemlab release_out/modemlab-linux-arm64
-          cp modemlab_bin/mtd-env-tool-linux-arm64 release_out/
-          cp modemlab_bin/flash-console-windows-amd64.exe release_out/
           cd release_out
           sha256sum * > sha256sums.txt
           ls -lh
@@ -347,6 +343,7 @@ jobs:
           - Target profile: \`zte_f7005tv3\` (ZTE ZXHN F7005TV3, HW V3.1, vid=4)
           - Mode: Slim pure-bridge firmware with embedded \`Modemlab\` (\`:80\`) and \`dropbear\`
           - Stripped packages: \`LuCI\`, \`uhttpd\`, \`rpcd\`, \`firewall4\`, \`dnsmasq\`, \`odhcpd\`, \`ppp\`
+          - 首次免拆机刷机请另行从最新 \`flasher-*\` 独立 Release 下载刷机工具套件（\`flash-console-windows-amd64.exe\` 与 \`mtd-env-tool-linux-arm64\`）
 
           ### SHA256
           \`\`\`text
@@ -356,6 +353,7 @@ jobs:
           )
           gh release create "$TAG" release_out/* \
             --repo "${{ github.repository }}" \
+            --latest=false \
             --title "ZWRT F7005TV3 (${BUILD_DATE} / ${SHORT_SHA})" \
             --notes "$NOTES" || \
           gh release upload "$TAG" release_out/* --repo "${{ github.repository }}" --clobber

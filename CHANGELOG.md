@@ -1,5 +1,20 @@
 # Changelog
 
+## flasher-20261230 (2026-12-30)
+
+> 本次为免拆机刷机工具套件独立发版（含 `flash-console-windows-amd64.exe` 与 `mtd-env-tool-linux-arm64`），无需更新光猫控制台或重刷固件。
+
+### 修改
+
+- 刷机工具套件与整机固件解耦：后续 `f7005tv3-*` 固件构建不再打包携带 `flash-console` 与 `mtd-env-tool`（并补加 `--latest=false` 避免覆盖控制台 `Latest` 标签），统一通过 `flasher-*` 独立 Release 分发完整刷机套件。
+
+### 修复
+
+- 修复 Windows 管理员平铺目录运行 `flash-console` 时工作目录误落 `C:\Windows\System32` 的问题，扩展可执行文件同目录工具/固件探测并忽略 `go run` 临时目录。
+- 调整步骤 3 执行顺序为「核对 `/proc/mtd` → 上传 `/tmp/sysupgrade.bin` → 校验 SHA256 → `sysupgrade -T` 预检 → 格式化 `mtd7` → `sysupgrade -n`」，避免上传或校验失败前提前清空 `ubi` 分区，并停止忽略 `sysupgrade -n` 失败错误。
+- 修复 `flash-console` 内置 TFTP 的 `tftpActive` 并发读写竞态、补齐 RRQ/WRQ 对端 TID 校验与重复 ACK 防重传，并修复 0 字节文件进度除零。
+- 为本地 POST 接口增加同源 `Origin` 校验（跨站返回 `403`）；刷机页面新增 `mtd_env_tool` 状态卡、固件分项缺失提示、任务执行中按钮禁用锁、无打断日志滚动及步骤 4 纯桥接无 DHCP / 空密码 / 网页热更新说明。
+
 ## flasher-20261229-r2 (2026-12-29)
 
 > 本次仅更新免拆机刷机工具 `flash-console`（无需更新光猫控制台或重刷固件）。
