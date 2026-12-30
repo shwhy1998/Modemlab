@@ -2,10 +2,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/binary"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -151,7 +154,7 @@ func TestIndexAndStatusHandlers(t *testing.T) {
 		t.Fatalf("GET /: expected 200, got %d", recIdx.Code)
 	}
 	body := recIdx.Body.String()
-	for _, want := range []string{"输入原厂 Telnet 密码", "http://192.168.1.1"} {
+	for _, want := range []string{"输入原厂 Telnet 密码", "http://192.168.1.1", "st-tool", "mtd_env_tool", "DHCP", "空密码", "热更新"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("GET / missing expected text %q", want)
 		}
@@ -412,6 +415,190 @@ func TestSSHBaseArgs(t *testing.T) {
 	for _, want := range []string{"BatchMode=yes", "ConnectTimeout=8", "StrictHostKeyChecking=no", "root@192.168.1.1"} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("sshBaseArgs missing %q: %s", want, args)
+		}
+	}
+}
+
+func TestResolveDefaultWorkDir(t *testing.T) {
+	sysRoot := `C:\Windows`
+	if runtime.GOOS != "windows" {
+		sysRoot = "/fakewin"
+	}
+	sys32 := filepath.Join(sysRoot, "System32")
+
+	t.Run("flat exeDir preferred over System32", func(t *testing.T) {
+		exeDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(exeDir, "mtd-env-tool-linux-arm64"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(exeDir, "test.itb"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveDefaultWorkDir(exeDir, sys32, sysRoot); got != exeDir {
+			t.Fatalf("got %q, want %q", got, exeDir)
+		}
+	})
+
+	t.Run("empty exeDir uses cwd", func(t *testing.T) {
+		if got := resolveDefaultWorkDir("", sys32, sysRoot); got != sys32 {
+			t.Fatalf("got %q, want %q", got, sys32)
+		}
+	})
+
+	t.Run("temp exeDir falls back to cwd", func(t *testing.T) {
+		tempExe := filepath.Join(os.TempDir(), "go-build-test-flasher")
+		cwd := t.TempDir()
+		if got := resolveDefaultWorkDir(tempExe, cwd, sysRoot); got != cwd {
+			t.Fatalf("got %q, want %q", got, cwd)
+		}
+	})
+
+	t.Run("cwd with firmware wins when exeDir has no assets", func(t *testing.T) {
+		exeDir := t.TempDir()
+		cwd := t.TempDir()
+		if err := os.Mkdir(filepath.Join(cwd, "firmware"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveDefaultWorkDir(exeDir, cwd, sysRoot); got != cwd {
+			t.Fatalf("got %q, want %q", got, cwd)
+		}
+	})
+}
+
+func TestIsExpectedSysupgradeResult(t *testing.T) {
+	if err := isExpectedSysupgradeResult("Commencing upgrade. Closing all shell sessions.", nil); err != nil {
+		t.Fatalf("expected nil for clean output, got %v", err)
+	}
+	if err := isExpectedSysupgradeResult("Image check failed.", nil); err == nil {
+		t.Fatalf("expected error for image check failure even with nil err")
+	}
+
+	// Non-255 error from a failing command.
+	failCmd := exec.Command("go", "version", "-invalid-flag-xyz")
+	failErr := failCmd.Run()
+	if failErr == nil {
+		t.Fatal("expected helper command failure")
+	}
+	if err := isExpectedSysupgradeResult("Commencing upgrade. Closing all shell sessions.", failErr); err != nil {
+		t.Fatalf("expected disconnect progress marker accepted, got %v", err)
+	}
+	if err := isExpectedSysupgradeResult("Connection to 192.168.1.1 closed by remote host.", failErr); err != nil {
+		t.Fatalf("expected closed by remote host accepted, got %v", err)
+	}
+	if err := isExpectedSysupgradeResult("Device zte,f7005tv3 not supported by this image", failErr); err == nil {
+		t.Fatalf("expected error for unsupported device")
+	}
+	if err := isExpectedSysupgradeResult("unexpected failure", failErr); err == nil {
+		t.Fatalf("expected error for generic non-255 failure")
+	}
+}
+
+func TestTFTPRRQHandlesDuplicateACKAndWrongPeer(t *testing.T) {
+	dir := t.TempDir()
+	payload := bytes.Repeat([]byte("MODEMLAB12"), 150) // 1500 bytes -> blocks 1(512), 2(512), 3(476)
+	if err := os.WriteFile(filepath.Join(dir, "test.itb"), payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		baseDir: dir,
+		pcIP:    "127.0.0.1",
+	}
+
+	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	rogue, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rogue.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.handleTFTPRRQ(client.LocalAddr().(*net.UDPAddr), "test.itb", nil)
+	}()
+
+	var got []byte
+	buf := make([]byte, 1024)
+	sentRogue := false
+	sentDupAck1 := false
+	var serverAddr *net.UDPAddr
+
+	for {
+		_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+		n, from, err := client.ReadFromUDP(buf)
+		if err != nil {
+			t.Fatalf("client read failed: %v", err)
+		}
+		serverAddr = from
+		op := binary.BigEndian.Uint16(buf[0:2])
+		blk := binary.BigEndian.Uint16(buf[2:4])
+		if op != 3 {
+			t.Fatalf("expected DATA opcode 3, got %d", op)
+		}
+		chunk := buf[4:n]
+		got = append(got, chunk...)
+
+		ack := []byte{0, 4, byte(blk >> 8), byte(blk)}
+		if blk == 1 && !sentRogue {
+			sentRogue = true
+			// Inject a packet from a different source port (wrong TID).
+			_, _ = rogue.WriteToUDP(ack, serverAddr)
+			_ = rogue.SetReadDeadline(time.Now().Add(2 * time.Second))
+			rn, _, rerr := rogue.ReadFromUDP(buf)
+			if rerr != nil || rn < 4 || binary.BigEndian.Uint16(buf[0:2]) != 5 || binary.BigEndian.Uint16(buf[2:4]) != 5 {
+				t.Fatalf("expected TFTP ERROR code 5 for wrong peer, rn=%d err=%v", rn, rerr)
+			}
+		}
+		if _, err := client.WriteToUDP(ack, serverAddr); err != nil {
+			t.Fatal(err)
+		}
+		if blk == 1 && !sentDupAck1 {
+			sentDupAck1 = true
+			// Duplicate ACK for block 1 should be ignored without breaking block 2.
+			_, _ = client.WriteToUDP(ack, serverAddr)
+		}
+		if len(chunk) < 512 {
+			break
+		}
+	}
+
+	<-done
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("TFTP payload mismatch: got %d bytes, want %d bytes", len(got), len(payload))
+	}
+}
+
+func TestRequirePOSTOriginCheck(t *testing.T) {
+	app := &App{
+		baseDir:     t.TempDir(),
+		modemIP:     "192.168.1.1",
+		pcIP:        ubootenv.DefaultServerIP,
+		defaultUser: "root",
+	}
+	h := app.handler()
+
+	reqEvil := httptest.NewRequest(http.MethodPost, "/api/tftp/stop", nil)
+	reqEvil.Header.Set("Origin", "https://evil.example")
+	recEvil := httptest.NewRecorder()
+	h.ServeHTTP(recEvil, reqEvil)
+	if recEvil.Code != http.StatusForbidden {
+		t.Fatalf("evil Origin: expected 403, got %d (%s)", recEvil.Code, recEvil.Body.String())
+	}
+
+	for _, origin := range []string{"", "http://127.0.0.1:8787", "http://localhost:8787"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/tftp/stop", nil)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("Origin %q: expected 200, got %d (%s)", origin, rec.Code, rec.Body.String())
 		}
 	}
 }

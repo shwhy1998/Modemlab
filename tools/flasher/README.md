@@ -22,11 +22,11 @@
 1. **物理连接**：拔掉光猫光纤；用网线直连光猫 **千兆 LAN 口（LAN2 / LAN3 / LAN4）**——注意：**切勿插 2.5G 口（LAN1）**，原厂 U-Boot TFTP 仅在千兆口工作。
 2. **电脑网络**：将有线网卡设为静态 IP `192.168.1.100 / 255.255.255.0`（或启动 `flash-console` 时用 `-pc-ip` 指定），并确保系统防火墙放行 **UDP 69** 入站流量。
 3. **开启原厂 Telnet**：按对应固件方法提前开启光猫原厂 Telnet（`192.168.1.1:23`），记录登录账号与密码（`flash-console` 不内置任何默认密码）。
-4. **目录放置**：将以下文件置于同一工作目录（固件可放在 `firmware/` 子目录）：
-   - `flash-console-windows-amd64.exe`（或本机编译的 `flash-console`）
-   - `mtd-env-tool-linux-arm64`
-   - `firmware/test.itb`（即 `*f7005tv3*initramfs*.itb`）
-   - `firmware/*f7005tv3*sysupgrade*.bin`（或重命名为 `sysupgrade.bin`）
+4. **目录放置**：分别从最新 `flasher-*` 独立 Release 下载刷机工具、从 `f7005tv3-*` 固件 Release 下载固件镜像，置于同一工作目录（固件也可放在 `firmware/` 子目录）：
+   - `flash-console-windows-amd64.exe`（或本机编译的 `flash-console`，来自 `flasher-*`）
+   - `mtd-env-tool-linux-arm64`（来自 `flasher-*`）
+   - `firmware/test.itb`（即 `*f7005tv3*initramfs*.itb`，来自 `f7005tv3-*`）
+   - `firmware/*f7005tv3*sysupgrade*.bin`（或重命名为 `sysupgrade.bin`，来自 `f7005tv3-*`）
 
 ## 从源码编译
 
@@ -80,8 +80,8 @@ go build -trimpath -o dist/gen-env ./tools/flasher/cmd/gen-env
    - 自动核对 ZWRT `/proc/mtd`（`mtd2=4M`、`mtd6=16M`、`mtd7=216M ubi`）→ `ubidetach -m 7` → `ubiformat /dev/mtd7 -y` → 上传 `sysupgrade.bin` 并校验 SHA256 → 执行 `sysupgrade -n`。
    - 等待 30–60 秒设备自动重启完成，期间**切勿断电**。
 5. **步骤 4：进入 Modemlab 配置业务**
-   - 浏览器打开 `http://192.168.1.1`（Modemlab 控制台），在「光口认证」填写宽带 LOID/SN 与制式，在「通道转发」配置宽带与 IPTV 二层桥接通道。
-   - 插回光纤，并将主路由 WAN 口接至光猫 **2.5G 口（`lan1`）**。
+   - 纯桥接固件已禁用 DHCP，请保持电脑静态 IP（如 `192.168.1.100/24`）访问 `http://192.168.1.1`（默认 `root` 空密码直接登录）。
+   - 在「光口认证」填写宽带 LOID/SN 与制式，在「通道转发」配置宽带与 IPTV 二层桥接通道；插回光纤，并将主路由 WAN 口接至光猫 **2.5G 口（`lan1`）**。后续控制台升级可直接在网页「系统维护 → 固件与热更新」完成。
 
 ## 安全与隐私说明
 
