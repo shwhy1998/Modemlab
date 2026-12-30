@@ -199,8 +199,12 @@ export function Topology({ cfg, inspect }: Props) {
     ports.length === 1 &&
     routes.every((r) => r.lan_ports?.includes(ports[0]))
   const filters = Array.from(new Set(["全部", ...routes.map(label)]))
+  const showFilters = filters.length > 2
   const muted = (b: BridgeRule) =>
-    filters.includes(active) && active !== "全部" && active !== label(b)
+    showFilters &&
+    filters.includes(active) &&
+    active !== "全部" &&
+    active !== label(b)
   const tone = (b: BridgeRule) => (label(b) === "IPTV" ? "iptv" : "wan")
   function endpoint(name: string) {
     const optical = name === "pon"
@@ -264,19 +268,21 @@ export function Topology({ cfg, inspect }: Props) {
       <div className={"topo" + (!simple ? " multi" : "")}>
         <div className="topo-heading">
           <h2 className="topo-title">转发拓扑</h2>
-          <div className="topo-filters" role="group" aria-label="筛选通道">
-            {filters.map((f) => (
-              <button
-                key={f}
-                aria-pressed={
-                  f === (filters.includes(active) ? active : "全部")
-                }
-                onClick={() => set(f)}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
+          {showFilters && (
+            <div className="topo-filters" role="group" aria-label="筛选通道">
+              {filters.map((f) => (
+                <button
+                  key={f}
+                  aria-pressed={
+                    f === (filters.includes(active) ? active : "全部")
+                  }
+                  onClick={() => set(f)}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         {!routes.length ? (
           <div className="topo-empty" role="status">

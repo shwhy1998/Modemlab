@@ -769,7 +769,7 @@ export function Maintenance() {
               <div className="ml-pane-action-row">
                 <div className="ml-pane-action-copy">
                   重启设备
-                  <small>重新引导光猫内核与 PON 注册流程，期间宽带和 IPTV 将中断约 30 秒</small>
+                  <small>重新引导光猫内核与 PON 注册流程，期间所有桥接业务将中断约 30 秒</small>
                 </div>
                 <Button
                   variant="outline"
