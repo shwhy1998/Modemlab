@@ -60,6 +60,8 @@ go build -trimpath -ldflags="-s -w" -o dist/modemlab-linux-arm64 ./cmd/modemlab
 
 ## Releases 产物说明
 
+三类产物独立发版、各仅保留最新 1 个 Release（历史版本记录见 `CHANGELOG.md`）：
+
 - **控制台独立发版（`vX.Y.Z`，Latest）**：日常 Web 控制台迭代仅发布 `modemlab-linux-arm64` 与 `SHA256SUMS.txt`，在光猫网页「系统维护 → 固件与热更新」上传即可 2 秒原子热更，光猫不重启、宽带与 IPTV 零中断。
 - **刷机工具独立发版（`flasher-*`）**：发布 `flash-console-windows-amd64.exe`、`mtd-env-tool-linux-arm64` 与 `SHA256SUMS.txt`（免拆机首刷与环境备份工具套件，独立维护发版，不再随固件包重复携带）。
 - **整机固件云编译（`f7005tv3-*`）**：由 GitHub Actions（`.github/workflows/build-f7005tv3.yml`）基于 `fxfall/ZWRT`（`zte_f7005tv3`）按需触发构建，仅包含固件镜像与内嵌版控制台：

@@ -357,3 +357,8 @@ jobs:
             --title "ZWRT F7005TV3 (${BUILD_DATE} / ${SHORT_SHA})" \
             --notes "$NOTES" || \
           gh release upload "$TAG" release_out/* --repo "${{ github.repository }}" --clobber
+          OLD_TAGS="$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName --jq ".[] | select(.tagName | startswith(\"f7005tv3-\")) | select(.tagName != \"${TAG}\") | .tagName")"
+          for old_tag in $OLD_TAGS; do
+            echo "Pruning old firmware release: $old_tag"
+            gh release delete "$old_tag" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          done
