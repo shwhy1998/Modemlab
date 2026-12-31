@@ -117,16 +117,14 @@ func main() {
 		fmt.Fprintf(os.Stderr, "ABORT: block at 0x%x is marked BAD!\n", ubootenv.EnvOffset)
 		os.Exit(1)
 	}
-
 	eraseReq := eraseInfoUser{Start: ubootenv.EnvOffset, Length: ubootenv.EnvSize}
-	if err := ioctl(f.Fd(), ioctlMemErase, unsafe.Pointer(&eraseReq)); err != nil {
-		fmt.Fprintf(os.Stderr, "MEMERASE 0x%x+0x%x failed: %v\n", ubootenv.EnvOffset, ubootenv.EnvSize, err)
-		os.Exit(1)
-	}
+	step, err := eraseWithValidatedWriteSize(info.WriteSize, func() error {
+		return ioctl(f.Fd(), ioctlMemErase, unsafe.Pointer(&eraseReq))
 
-	step := int(info.WriteSize)
-	if step <= 0 || ubootenv.EnvSize%step != 0 {
-		step = 2048
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	for off := 0; off < ubootenv.EnvSize; off += step {
 		n, err := f.WriteAt(data[off:off+step], int64(ubootenv.EnvOffset+off))

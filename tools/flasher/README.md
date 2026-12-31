@@ -67,21 +67,32 @@ go build -trimpath -o dist/gen-env ./tools/flasher/cmd/gen-env
 
 1. **步骤 0：备份原厂 env 并合成 `env_final.bin`**
    - 自动校验原厂 `/proc/mtd`（`mtd1=3M u-boot`、`mtd3=4M parameter tags`）。
-   - 执行 `mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_stock.bin`，经受限 TFTP 上传（仅允许 `env_stock.bin` 且上限 128 KiB），核对光猫 MD5 与 CRC32 后写入 `backup/env_stock.bin`。
+   - 环境变量由工具自动备份和合成，无需手填。步骤 0 不写闪存。若本次备份失败，请查看日志并重试，勿把目录中的旧文件当成本次备份。
+   - 执行 `mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_stock.bin`，仅在回传期间接受指定光猫上传的 `env_stock.bin`，上限 128 KiB。若光猫命令已结束但上传失败或未收到完整文件，工具会尝试通过当前 Telnet 会话只读取回该文件，要求原厂系统提供 `base64` 或 `busybox base64`。
+   - 两种方式都须通过 128 KiB 长度、CRC32 和光猫端 MD5 校验，之后才保存到 `backup/env_stock.bin`。已有合法原厂备份不会被覆盖。
    - 保留原厂全部其他变量顺序，仅更新 `serverip`、`mtdparts`、`bootcmd` 生成 `env_final.bin`。
 2. **步骤 1：写入并双重校验 `env_final.bin`**
    - 校验本地 `env_final.bin`（CRC32、`mtdparts`、`bootcmd`）及 `mtd_env_tool` 后精准擦写 `/dev/mtd1 @ 0x280000`（128 KiB）。
    - `mtd_env_tool` 内部逐字节回读后，再由原厂 `mtd_debug read` + `md5sum` 二次独立复核。
-   - **若校验失败切勿重启**，立即点击「紧急回退：恢复 `env_stock.bin`」并确认回读通过。
+   - 普通写入前校验当前环境与备份/生成文件的关系，并读取 boot_id；这些检查不是硬件身份认证。恢复路径尚未绑定可靠设备身份，不能混用不同设备的备份。
+   - 恢复支持两种安全校验路径：① 同进程刚通过普通写入前检且光猫未重启（`boot_id` 与备份哈希一致，用于写入异常时原地救砖）；② 控制台重启后，若读取光猫当前闪存能核对出与该原厂备份（或其派生出的 ZWRT env）一致，也允许回退。若均不匹配则拒绝，防止不同设备混用备份。
+   - **若写入或回读失败切勿重启**，请立即使用页面「紧急回退：恢复 env_stock.bin」写回原厂环境变量。
 3. **步骤 2：重启并通过 TFTP 引导 `test.itb`**
    - 确认 TFTP 处于运行中且 `test.itb` 就绪后发送 `reboot`。
+   - 后端仅在本进程步骤 1 写入并回读成功后允许重启，并在重连后核对 boot_id；不一致则拒绝。重启命令尝试后（包括短写或错误）需重新完成步骤 1。
    - 约 30–60 秒后状态栏出现 **ZWRT SSH 在线** 即可继续下一步。
 4. **步骤 3：格式化 `mtd7` 并刷入正式固件**
-   - 自动核对 ZWRT `/proc/mtd`（`mtd2=4M`、`mtd6=16M`、`mtd7=216M ubi`）→ `ubidetach -m 7` → `ubiformat /dev/mtd7 -y` → 上传 `sysupgrade.bin` 并校验 SHA256 → 执行 `sysupgrade -n`。
+   - 先检查机型、内存根、分区表及 `mtd7` 使用状态并记录 boot ID；上传 `sysupgrade.bin`，校验 SHA256 并执行 `sysupgrade -T`。再次核对 boot ID、镜像和分区表并复查 `mtd7`；若 UBI 已附着则执行 `ubidetach -m 7` 并确认分离，随后执行 `ubiformat /dev/mtd7 -y` 和 `sysupgrade -n`。
    - 等待 30–60 秒设备自动重启完成，期间**切勿断电**。
 5. **步骤 4：进入 Modemlab 配置业务**
    - 纯桥接固件已禁用 DHCP，请保持电脑静态 IP（如 `192.168.1.100/24`）访问 `http://192.168.1.1`（默认 `root` 空密码直接登录）。
    - 在「光口认证」填写宽带 LOID/SN 与制式，在「通道转发」配置宽带与 IPTV 二层桥接通道；插回光纤，并将主路由 WAN 口接至光猫 **2.5G 口（`lan1`）**。后续控制台升级可直接在网页「系统维护 → 固件与热更新」完成。
+
+## 步骤 0、1 的传输提示
+
+- 传输中可查看百分比、平均速度和块号。每个文件的 Telnet 命令最长等待 5 分钟，有效数据或确认推进后重新计时，连续 30 秒无进展即停止等待。单块重试耗尽可能更早终止传输。
+- 提示“未收到光猫的 TFTP 请求”时，检查直连网卡的静态地址、UDP 69 入站权限及是否有其他 TFTP 服务占用端口。已收到请求却停在首块或中途时，检查网线和防火墙是否允许本程序在直连网络上的 UDP 传输。无需关闭整个防火墙。
+- 步骤 1 若明确提示“未动闪存”，可排查传输后重试。如已进入擦写或回读阶段，切勿断电或重启。
 
 ## 安全与隐私说明
 

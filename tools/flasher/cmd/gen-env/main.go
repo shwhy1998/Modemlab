@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"flag"
@@ -35,6 +34,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "error: extract stock env: %v\n", err)
 		os.Exit(1)
 	}
+	if err := ubootenv.ValidateStockEnv(stockBlob); err != nil {
+		fmt.Fprintf(os.Stderr, "error: invalid stock input: %v\n", err)
+		os.Exit(1)
+	}
 	stockCRC, stockMD5, err := ubootenv.ValidateEnvBlob(stockBlob)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: validate stock env: %v\n", err)
@@ -52,21 +55,27 @@ func main() {
 		os.Exit(1)
 	}
 
-	backupDir := filepath.Join(*outDir, "backup")
-	if err := os.MkdirAll(backupDir, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "error: create backup dir: %v\n", err)
+	finalOut := filepath.Join(*outDir, "env_final.bin")
+	inInfo, err := os.Stat(*inPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: stat input: %v\n", err)
 		os.Exit(1)
 	}
-	stockOut := filepath.Join(backupDir, "env_stock.bin")
-	if existing, err := os.ReadFile(stockOut); err != nil || !bytes.Equal(existing, stockBlob) {
-		if err := os.WriteFile(stockOut, stockBlob, 0o644); err != nil {
-			fmt.Fprintf(os.Stderr, "error: write %s: %v\n", stockOut, err)
-			os.Exit(1)
-		}
+	if outInfo, err := os.Stat(finalOut); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "error: stat output: %v\n", err)
+		os.Exit(1)
+	} else if os.SameFile(inInfo, outInfo) {
+		fmt.Fprintln(os.Stderr, "error: final output would replace the input")
+		os.Exit(1)
 	}
 
-	finalOut := filepath.Join(*outDir, "env_final.bin")
-	if err := os.WriteFile(finalOut, finalBlob, 0o644); err != nil {
+	stockOut := filepath.Join(*outDir, "backup", "env_stock.bin")
+	stockBlob, err = ubootenv.EnsureStockBackup(stockOut, stockBlob)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: preserve stock backup: %v\n", err)
+		os.Exit(1)
+	}
+	if err := ubootenv.WriteFinalEnv(finalOut, stockBlob, finalBlob, *serverIP); err != nil {
 		fmt.Fprintf(os.Stderr, "error: write %s: %v\n", finalOut, err)
 		os.Exit(1)
 	}
