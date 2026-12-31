@@ -325,8 +325,7 @@ function BackupBlock() {
         </Button>
       </div>
       <small>
-        备份包含光口认证凭据、桥接与管理地址、NTP 和 SSH 配置，请妥善保管。
-        PHY 参数和硬件设置不在备份范围内。
+        备份包含光口认证凭据、桥接与管理地址、NTP、SSH、硬件设置（CPU 调频与熄灯）及网口 PHY 参数，兼容旧版备份，请妥善保管。
       </small>
       <div className="grid gap-3">
         <Picker
@@ -438,8 +437,8 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
         <Toggle
           label="面板熄灯模式"
           hint={initial.leds?.some((led) => /los/i.test(led.name))
-            ? "熄灯时跳过名称含 LOS 的指示灯。"
-            : "未检测到独立的 LOS 灯节点。熄灯会影响 PON 和电源指示灯，关闭此模式后可能无法自动恢复。"}
+            ? "熄灯时跳过名称含 LOS 的指示灯，开机后也会自动恢复熄灯状态。"
+            : "未检测到独立的 LOS 灯节点。熄灯会影响 PON 和电源指示灯，关闭此模式后将自动恢复，开机后也会自动恢复熄灯状态。"}
           value={night}
           set={setNight}
         />
@@ -769,7 +768,7 @@ export function Maintenance() {
               <div className="ml-pane-action-row">
                 <div className="ml-pane-action-copy">
                   重启设备
-                  <small>重新引导光猫内核与 PON 注册流程，期间宽带和 IPTV 将中断约 30 秒</small>
+                  <small>重新引导光猫内核与 PON 注册流程，期间所有桥接业务将中断约 30 秒</small>
                 </div>
                 <Button
                   variant="outline"

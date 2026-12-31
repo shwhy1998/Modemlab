@@ -212,6 +212,8 @@ type ConfigBundle struct {
 	Bridge        BridgePageConfig `json:"bridge"`
 	NTP           NTPConfig        `json:"ntp"`
 	SSH           *SSHConfig       `json:"ssh,omitempty"`
+	Hardware      *HardwareConfig  `json:"hardware,omitempty"`
+	PortPHY       []PortPHYConfig  `json:"port_phy,omitempty"`
 }
 
 type ApplyRequest struct {

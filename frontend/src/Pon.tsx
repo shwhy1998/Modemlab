@@ -352,7 +352,7 @@ function PonWorkspace({
               trigger(
                 "register",
                 "重新注册光口",
-                "将重新触发光口向 OLT 注册认证，期间宽带和 IPTV 会短暂中断数秒。",
+                "将重新触发光口向 OLT 注册认证，期间所有桥接业务会短暂中断数秒。",
                 "重新注册",
               )
             }

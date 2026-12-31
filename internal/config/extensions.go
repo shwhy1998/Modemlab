@@ -63,21 +63,53 @@ func (s *Store) GetHardwareConfig() model.HardwareConfig {
 	if s.mock {
 		return cfg
 	}
-	gov := uciGet("cpufreq.cpufreq.governor0", "")
+	gov := s.uciGet("cpufreq.cpufreq.governor0", "")
 	if gov == "" {
-		gov = uciGet("cpufreq.global.governor", "schedutil")
+		gov = s.uciGet("cpufreq.global.governor", "schedutil")
 	}
 	return model.HardwareConfig{
 		Governor:     gov,
-		LEDNightMode: uciGet("modemlab.hardware.led_night_mode", "0") == "1",
+		LEDNightMode: s.uciGet("modemlab.hardware.led_night_mode", "0") == "1",
 	}
+}
+
+func (s *Store) validateGovernor(gov string) error {
+	if gov == "" {
+		return nil
+	}
+	if !allowedGovernors[gov] {
+		return fmt.Errorf("不支持的 CPU 调频策略：%q", gov)
+	}
+	if s.mock {
+		return nil
+	}
+	cpufreqDir := s.cpufreqDir
+	if cpufreqDir == "" {
+		cpufreqDir = "/sys/devices/system/cpu/cpufreq/policy0"
+	}
+	if availRaw, err := os.ReadFile(filepath.Join(cpufreqDir, "scaling_available_governors")); err == nil {
+		avail := strings.Fields(string(availRaw))
+		if len(avail) > 0 {
+			supported := false
+			for _, a := range avail {
+				if a == gov {
+					supported = true
+					break
+				}
+			}
+			if !supported {
+				return fmt.Errorf("当前内核不支持 CPU 调频策略：%q（可用：%s）", gov, strings.Join(avail, ", "))
+			}
+		}
+	}
+	return nil
 }
 
 // PlanHardware validates cpufreq governor & LED night mode changes.
 func (s *Store) PlanHardware(cfg model.HardwareConfig) ([]string, error) {
 	gov := strings.TrimSpace(cfg.Governor)
-	if gov != "" && !allowedGovernors[gov] {
-		return nil, fmt.Errorf("不支持的 CPU 调频策略：%q", gov)
+	if err := s.validateGovernor(gov); err != nil {
+		return nil, err
 	}
 	var steps []string
 	if gov != "" {
@@ -106,14 +138,31 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 		return nil
 	}
 	if gov != "" {
-		_ = os.WriteFile("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", []byte(gov), 0o644)
+		cpufreqDir := s.cpufreqDir
+		if cpufreqDir == "" {
+			cpufreqDir = "/sys/devices/system/cpu/cpufreq/policy0"
+		}
+		govPath := filepath.Join(cpufreqDir, "scaling_governor")
+		prevGovBytes, prevGovErr := os.ReadFile(govPath)
+		prevGov := strings.TrimSpace(string(prevGovBytes))
+		if err := os.WriteFile(govPath, []byte(gov), 0o644); err != nil {
+			return fmt.Errorf("写入 CPU 调频策略失败: %w", err)
+		}
+		rollbackGov := func() {
+			if prevGovErr == nil && prevGov != "" && prevGov != gov {
+				_ = os.WriteFile(govPath, []byte(prevGov), 0o644)
+			}
+		}
 		if err := s.runStep("uci", "set", "cpufreq.cpufreq=settings"); err != nil {
+			rollbackGov()
 			return err
 		}
 		if err := s.runStep("uci", "set", "cpufreq.cpufreq.governor0="+gov); err != nil {
+			rollbackGov()
 			return err
 		}
 		if err := s.runStep("uci", "commit", "cpufreq"); err != nil {
+			rollbackGov()
 			return err
 		}
 	}
@@ -134,23 +183,47 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 		return err
 	}
 	if cfg.LEDNightMode {
-		if entries, err := os.ReadDir("/sys/class/leds"); err == nil {
-			for _, e := range entries {
-				name := e.Name()
-				if strings.Contains(strings.ToLower(name), "los") {
-					continue
-				}
-				_ = os.WriteFile(filepath.Join("/sys/class/leds", name, "trigger"), []byte("none"), 0o644)
-				_ = os.WriteFile(filepath.Join("/sys/class/leds", name, "brightness"), []byte("0"), 0o644)
-			}
-		}
+		_ = applyLEDNightMode(s.ledsDir)
 	} else {
 		// 恢复 UCI 预设的 LED 触发策略（如 netdev / default-on）
 		_, _ = s.execCmd("/etc/init.d/led", "restart")
 		// /etc/config/system 未托管 power/pon 灯时，手动恢复其常亮状态
-		restoreUnmanagedLEDs("/sys/class/leds")
+		restoreUnmanagedLEDs(s.ledsDir)
 	}
 	return nil
+}
+
+func applyLEDNightMode(ledsDir string) error {
+	entries, err := os.ReadDir(ledsDir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.Contains(strings.ToLower(name), "los") {
+			continue
+		}
+		_ = os.WriteFile(filepath.Join(ledsDir, name, "trigger"), []byte("none"), 0o644)
+		_ = os.WriteFile(filepath.Join(ledsDir, name, "brightness"), []byte("0"), 0o644)
+	}
+	return nil
+}
+
+// RestorePersistedHardware replays persisted LED night mode and per-port PHY
+// settings on daemon startup. Errors are returned for logging without blocking
+// service startup.
+func (s *Store) RestorePersistedHardware() []error {
+	if s.mock {
+		return nil
+	}
+	var errs []error
+	if s.uciGet("modemlab.hardware.led_night_mode", "0") == "1" {
+		if err := applyLEDNightMode(s.ledsDir); err != nil {
+			errs = append(errs, fmt.Errorf("恢复面板熄灯模式失败: %w", err))
+		}
+	}
+	errs = append(errs, s.restorePersistedPHY()...)
+	return errs
 }
 
 func restoreUnmanagedLEDs(ledsDir string) {

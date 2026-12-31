@@ -282,6 +282,8 @@ func snapshot(dir, cfg, init, keys, sysDir string, bridge bool) (files []fileSna
 		{filepath.Join(cfg, "pon"), "pon"},
 		{filepath.Join(cfg, "system"), "system"},
 		{filepath.Join(cfg, "dropbear"), "dropbear"},
+		{filepath.Join(cfg, "modemlab"), "modemlab"},
+		{filepath.Join(cfg, "cpufreq"), "cpufreq"},
 		{keys, "authorized_keys"},
 		{init, "iptv-mcast-iso"},
 	}
@@ -382,16 +384,21 @@ func (m *Manager) restoreLocked(st *pendingState) error {
 	st.restoring = true
 	run := m.run
 	m.mu.Unlock()
-	if st.onRollback != nil {
-		st.onRollback()
-	}
 	var err error
 	if st.undo != nil {
+		if st.onRollback != nil {
+			st.onRollback()
+		}
 		err = st.undo()
-	} else if !m.mock && !m.readOnly {
-		err = st.restore(run)
-		if err == nil {
-			err = os.RemoveAll(st.snapDir)
+	} else {
+		if !m.mock && !m.readOnly {
+			err = st.restore(run)
+			if err == nil {
+				err = os.RemoveAll(st.snapDir)
+			}
+		}
+		if err == nil && st.onRollback != nil {
+			st.onRollback()
 		}
 	}
 	m.mu.Lock()
@@ -416,6 +423,8 @@ func (st *pendingState) affects(key string) bool {
 		return st.domain == "management" || st.domain == "all" || st.domain == "bridge" || st.domain == "pon"
 	case "pon":
 		return st.domain == "all" || st.domain == "pon"
+	case "modemlab", "cpufreq":
+		return st.domain == "all"
 	case "iptv-mcast-iso", "sysupgrade.conf", legacyIPTVLink, currentIPTVLink:
 		return st.domain == "all" || st.domain == "bridge"
 	}
@@ -525,11 +534,13 @@ func (st *pendingState) restore(run Runner) error {
 			check(err)
 			continue
 		}
-		// Uncommitted UCI changes otherwise override the restored config.
-		if f.Existed && f.SnapKey != "authorized_keys" && f.SnapKey != "iptv-mcast-iso" && f.SnapKey != "sysupgrade.conf" {
+		// Uncommitted UCI changes otherwise override the restored config or block the next BeginApplying.
+		if f.SnapKey != "authorized_keys" && f.SnapKey != "iptv-mcast-iso" && f.SnapKey != "sysupgrade.conf" {
 			out, err := run("uci", "changes", f.SnapKey)
 			if err != nil {
-				check(err)
+				if f.Existed {
+					check(err)
+				}
 			} else if strings.TrimSpace(out) != "" {
 				command("uci", "revert", f.SnapKey)
 			}
@@ -564,6 +575,11 @@ func (st *pendingState) restore(run Runner) error {
 	}
 	if st.affects("dropbear") {
 		command("/etc/init.d/dropbear", "restart")
+	}
+	if st.affects("cpufreq") {
+		if _, err := os.Stat("/etc/init.d/cpufreq"); err == nil {
+			command("/etc/init.d/cpufreq", "restart")
+		}
 	}
 	return errors.Join(errs...)
 }

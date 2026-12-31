@@ -19,7 +19,7 @@ import (
 	"modemlab/internal/server"
 )
 
-var appVersion = "0.3.3"
+var appVersion = "0.3.4"
 
 func autoDetectWebDir() string {
 	assets := filepath.Join("web", "dist")
@@ -65,6 +65,13 @@ func main() {
 	go col.RunHistory(sampleCtx)
 	go col.RunTraffic(sampleCtx)
 	store := config.NewStore(*mockMode)
+	if !*mockMode && !*readOnly {
+		if errs := store.RestorePersistedHardware(); len(errs) > 0 {
+			for _, err := range errs {
+				log.Printf("boot restore warning: %v", err)
+			}
+		}
+	}
 	rb := apply.NewManager(*mockMode, *readOnly)
 	srv := server.New(col, store, rb, *mockMode, *readOnly)
 	if !*noAuth {

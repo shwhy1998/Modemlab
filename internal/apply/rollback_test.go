@@ -606,3 +606,121 @@ func TestRuntimeRecoveryExcludesConcurrentChangesAndSupportsRetry(t *testing.T) 
 		t.Fatalf("retry failed: %v", err)
 	}
 }
+
+func TestAllDomainRollbackRestoresAndCleansModemlabAndCpufreq(t *testing.T) {
+	t.Run("restore_existing", func(t *testing.T) {
+		base := t.TempDir()
+		etcDir := filepath.Join(base, "etc", "config")
+		initPath := filepath.Join(base, "etc", "init.d", "iptv-mcast-iso")
+		if err := os.MkdirAll(etcDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(initPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		modemlabPath := filepath.Join(etcDir, "modemlab")
+		cpufreqPath := filepath.Join(etcDir, "cpufreq")
+		if err := os.WriteFile(modemlabPath, []byte("orig-modemlab\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cpufreqPath, []byte("orig-cpufreq\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+
+		var cmds []string
+		m := NewManager(false, false)
+		m.SetPaths(filepath.Join(base, "snap"), etcDir, initPath, filepath.Join(base, "sys"))
+		m.SetAuthKeysPath(filepath.Join(base, "etc", "dropbear", "authorized_keys"))
+		m.SetRunner(func(name string, args ...string) (string, error) {
+			cmd := name + " " + strings.Join(args, " ")
+			cmds = append(cmds, cmd)
+			if cmd == "uci changes modemlab" {
+				return "modemlab.hardware.led_night_mode='1'\n", nil
+			}
+			if cmd == "uci changes cpufreq" {
+				return "cpufreq.cpufreq.governor0='performance'\n", nil
+			}
+			return "", nil
+		})
+
+		st, err := m.BeginApplying("导入完整配置", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(modemlabPath, []byte("mutated-modemlab\n"), 0o644)
+		_ = os.WriteFile(cpufreqPath, []byte("mutated-cpufreq\n"), 0o644)
+
+		if err := m.AbortApply(st.Token); err != nil {
+			t.Fatalf("AbortApply failed: %v", err)
+		}
+		if got, err := os.ReadFile(modemlabPath); err != nil || string(got) != "orig-modemlab\n" {
+			t.Fatalf("modemlab not restored: %v %q", err, got)
+		}
+		if got, err := os.ReadFile(cpufreqPath); err != nil || string(got) != "orig-cpufreq\n" {
+			t.Fatalf("cpufreq not restored: %v %q", err, got)
+		}
+		joined := strings.Join(cmds, "\n")
+		for _, want := range []string{"uci revert modemlab", "uci revert cpufreq"} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("expected %q in rollback commands, got:\n%s", want, joined)
+			}
+		}
+	})
+
+	t.Run("remove_created_when_missing", func(t *testing.T) {
+		base := t.TempDir()
+		etcDir := filepath.Join(base, "etc", "config")
+		initPath := filepath.Join(base, "etc", "init.d", "iptv-mcast-iso")
+		if err := os.MkdirAll(etcDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(initPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		modemlabPath := filepath.Join(etcDir, "modemlab")
+		cpufreqPath := filepath.Join(etcDir, "cpufreq")
+
+		var cmds []string
+		m := NewManager(false, false)
+		m.SetPaths(filepath.Join(base, "snap"), etcDir, initPath, filepath.Join(base, "sys"))
+		m.SetAuthKeysPath(filepath.Join(base, "etc", "dropbear", "authorized_keys"))
+		m.SetRunner(func(name string, args ...string) (string, error) {
+			cmd := name + " " + strings.Join(args, " ")
+			cmds = append(cmds, cmd)
+			if cmd == "uci changes modemlab" {
+				return "modemlab.hardware.led_night_mode='1'\n", nil
+			}
+			if cmd == "uci changes cpufreq" {
+				return "cpufreq.cpufreq.governor0='performance'\n", nil
+			}
+			return "", nil
+		})
+
+		st, err := m.BeginApplying("导入完整配置", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(modemlabPath, []byte("new-modemlab\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cpufreqPath, []byte("new-cpufreq\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := m.AbortApply(st.Token); err != nil {
+			t.Fatalf("AbortApply failed: %v", err)
+		}
+		if _, err := os.Stat(modemlabPath); !os.IsNotExist(err) {
+			t.Fatalf("expected newly created modemlab removed on rollback, err=%v", err)
+		}
+		if _, err := os.Stat(cpufreqPath); !os.IsNotExist(err) {
+			t.Fatalf("expected newly created cpufreq removed on rollback, err=%v", err)
+		}
+		joined := strings.Join(cmds, "\n")
+		for _, want := range []string{"uci revert modemlab", "uci revert cpufreq"} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("expected %q for newly created config rollback, got:\n%s", want, joined)
+			}
+		}
+	})
+}
