@@ -73,11 +73,43 @@ func (s *Store) GetHardwareConfig() model.HardwareConfig {
 	}
 }
 
+func (s *Store) validateGovernor(gov string) error {
+	if gov == "" {
+		return nil
+	}
+	if !allowedGovernors[gov] {
+		return fmt.Errorf("不支持的 CPU 调频策略：%q", gov)
+	}
+	if s.mock {
+		return nil
+	}
+	cpufreqDir := s.cpufreqDir
+	if cpufreqDir == "" {
+		cpufreqDir = "/sys/devices/system/cpu/cpufreq/policy0"
+	}
+	if availRaw, err := os.ReadFile(filepath.Join(cpufreqDir, "scaling_available_governors")); err == nil {
+		avail := strings.Fields(string(availRaw))
+		if len(avail) > 0 {
+			supported := false
+			for _, a := range avail {
+				if a == gov {
+					supported = true
+					break
+				}
+			}
+			if !supported {
+				return fmt.Errorf("当前内核不支持 CPU 调频策略：%q（可用：%s）", gov, strings.Join(avail, ", "))
+			}
+		}
+	}
+	return nil
+}
+
 // PlanHardware validates cpufreq governor & LED night mode changes.
 func (s *Store) PlanHardware(cfg model.HardwareConfig) ([]string, error) {
 	gov := strings.TrimSpace(cfg.Governor)
-	if gov != "" && !allowedGovernors[gov] {
-		return nil, fmt.Errorf("不支持的 CPU 调频策略：%q", gov)
+	if err := s.validateGovernor(gov); err != nil {
+		return nil, err
 	}
 	var steps []string
 	if gov != "" {
@@ -106,14 +138,31 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 		return nil
 	}
 	if gov != "" {
-		_ = os.WriteFile("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", []byte(gov), 0o644)
+		cpufreqDir := s.cpufreqDir
+		if cpufreqDir == "" {
+			cpufreqDir = "/sys/devices/system/cpu/cpufreq/policy0"
+		}
+		govPath := filepath.Join(cpufreqDir, "scaling_governor")
+		prevGovBytes, prevGovErr := os.ReadFile(govPath)
+		prevGov := strings.TrimSpace(string(prevGovBytes))
+		if err := os.WriteFile(govPath, []byte(gov), 0o644); err != nil {
+			return fmt.Errorf("写入 CPU 调频策略失败: %w", err)
+		}
+		rollbackGov := func() {
+			if prevGovErr == nil && prevGov != "" && prevGov != gov {
+				_ = os.WriteFile(govPath, []byte(prevGov), 0o644)
+			}
+		}
 		if err := s.runStep("uci", "set", "cpufreq.cpufreq=settings"); err != nil {
+			rollbackGov()
 			return err
 		}
 		if err := s.runStep("uci", "set", "cpufreq.cpufreq.governor0="+gov); err != nil {
+			rollbackGov()
 			return err
 		}
 		if err := s.runStep("uci", "commit", "cpufreq"); err != nil {
+			rollbackGov()
 			return err
 		}
 	}

@@ -34,6 +34,7 @@ type Store struct {
 	sysupgradeConfPath string
 	configPath         string
 	ledsDir            string
+	cpufreqDir         string
 
 	mu         sync.RWMutex
 	mockPON    model.PONConfig
@@ -54,6 +55,7 @@ func NewStore(mock bool) *Store {
 		sysupgradeConfPath: "/etc/sysupgrade.conf",
 		configPath:         "/etc/config/modemlab",
 		ledsDir:            "/sys/class/leds",
+		cpufreqDir:         "/sys/devices/system/cpu/cpufreq/policy0",
 		mockPON: model.PONConfig{
 			Mode:            "10gepon_asym",
 			OperatorID:      "CTC",

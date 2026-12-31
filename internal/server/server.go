@@ -67,7 +67,6 @@ func New(col *collector.Collector, store *config.Store, rb *apply.Manager, mock,
 		reloadDelay:    defaultReloadDelay,
 		fwPath:         defaultFirmwarePath,
 		fwMaxBytes:     defaultMaxFirmwareBytes,
-		fwRunner:       defaultFWRunner,
 		suTargetPath:   defaultSelfUpdateTargetPath,
 		suStagePath:    defaultSelfUpdateStagePath,
 		suMaxBytes:     defaultMaxSelfUpdateBytes,
@@ -621,7 +620,9 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 			s.store.SaveMockSSH(prevSSH)
 			s.store.SaveMockHardware(prevHW)
 			s.store.SaveMockPHY(prevPHY)
+			return
 		}
+		_ = s.store.RestorePersistedHardware()
 	})
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())

@@ -325,8 +325,7 @@ function BackupBlock() {
         </Button>
       </div>
       <small>
-        备份包含光口认证凭据、桥接与管理地址、NTP 和 SSH 配置，请妥善保管。
-        PHY 参数和硬件设置不在备份范围内。
+        备份包含光口认证凭据、桥接与管理地址、NTP、SSH、硬件设置（CPU 调频与熄灯）及网口 PHY 参数，兼容旧版备份，请妥善保管。
       </small>
       <div className="grid gap-3">
         <Picker

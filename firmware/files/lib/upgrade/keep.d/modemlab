@@ -1,4 +1,5 @@
 /etc/config/modemlab
+/etc/config/cpufreq
 /etc/init.d/iptv-mcast-iso
 /etc/rc.d/S99iptv-mcast-iso
 /etc/rc.d/S95iptv-mcast-iso
