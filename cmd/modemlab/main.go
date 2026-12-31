@@ -19,7 +19,7 @@ import (
 	"modemlab/internal/server"
 )
 
-var appVersion = "0.3.3"
+var appVersion = "0.3.4"
 
 func autoDetectWebDir() string {
 	assets := filepath.Join("web", "dist")
