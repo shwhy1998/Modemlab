@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,6 +18,7 @@ import (
 const (
 	defaultMaxFirmwareBytes int64 = 64 << 20 // 64 MiB
 	defaultFirmwarePath           = "/tmp/modemlab-fw.bin"
+	defaultFWVerifyTimeout        = 30 * time.Second
 )
 
 var defaultFirmwareUpgradeDelay = 1 * time.Second
@@ -42,6 +44,34 @@ type FirmwareVerifyResponse struct {
 func defaultFWRunner(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).CombinedOutput()
 	return string(out), err
+}
+
+func defaultFWVerifyRunner(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func runFWVerify(ctx context.Context, customRunner func(string, ...string) (string, error), name string, args ...string) (string, error) {
+	if customRunner == nil {
+		return defaultFWVerifyRunner(ctx, name, args...)
+	}
+	type result struct {
+		out string
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		out, err := customRunner(name, args...)
+		ch <- result{out: out, err: err}
+	}()
+	select {
+	case res := <-ch:
+		return res.out, res.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 }
 
 // SetFirmwareOptions overrides firmware staging path, max bytes, and runner (primarily for unit tests).
@@ -74,7 +104,8 @@ func (s *Server) handleFirmwareVerify(w http.ResponseWriter, r *http.Request) {
 	s.fwBusy = true
 	fwPath := s.fwPath
 	maxBytes := s.fwMaxBytes
-	runner := s.fwRunner
+	customRunner := s.fwRunner
+	verifyTimeout := s.fwVerifyTimeout
 	s.fwMu.Unlock()
 	defer func() {
 		s.fwMu.Lock()
@@ -88,8 +119,8 @@ func (s *Server) handleFirmwareVerify(w http.ResponseWriter, r *http.Request) {
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxFirmwareBytes
 	}
-	if runner == nil {
-		runner = defaultFWRunner
+	if verifyTimeout <= 0 {
+		verifyTimeout = defaultFWVerifyTimeout
 	}
 
 	// Cap total HTTP request body slightly above maxBytes to accommodate multipart framing overhead.
@@ -178,7 +209,17 @@ func (s *Server) handleFirmwareVerify(w http.ResponseWriter, r *http.Request) {
 		valid = true
 		outText = "mock: sysupgrade -T 镜像结构校验通过（演示模式）"
 	} else {
-		out, err := runner("sysupgrade", "-T", fwPath)
+		ctx, cancel := context.WithTimeout(r.Context(), verifyTimeout)
+		defer cancel()
+		out, err := runFWVerify(ctx, customRunner, "sysupgrade", "-T", fwPath)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			_ = os.Remove(fwPath)
+			s.fwMu.Lock()
+			s.fwState = firmwareState{}
+			s.fwMu.Unlock()
+			writeErr(w, http.StatusGatewayTimeout, "固件镜像校验超时，请重试")
+			return
+		}
 		outText = strings.TrimSpace(out)
 		if err == nil {
 			valid = true

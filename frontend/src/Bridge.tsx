@@ -321,9 +321,11 @@ function UnavailablePHY({ label }: { label: string }) {
 function PHYModal({
   port,
   close,
+  onSave,
 }: {
   port: PortPHYInfo
   close: () => void
+  onSave: () => void
 }) {
   const { saveConfig, o, busy, pending, offline } = useDevice()
   const [cfg, setCfg] = useState<PortPHYConfig>({
@@ -398,6 +400,7 @@ function PHYModal({
           <Button
             disabled={!changed || o.readonly || busy || pending || offline}
             onClick={() => {
+              onSave()
               close()
               saveConfig("ports/phy", { config: cfg }, `${port.name.toUpperCase()} 物理层`)
             }}
@@ -454,7 +457,15 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
   const [phyTick, setPhyTick] = useState(0)
   const [phyState, setPhyState] = useState<"loading" | "ready" | "error">("loading")
   const rollbackKey = `${o.rollback?.token ?? ""}:${o.rollback?.phase ?? ""}:${pending ? 1 : 0}`
+  const lanLinkKey = (o.ports || [])
+    .filter((p) => p.role === "lan")
+    .map((p) => `${p.name}:${p.up ? 1 : 0}:${p.speed_mbps}`)
+    .join(",")
   const lastRollbackKey = useRef(rollbackKey)
+  const lastLanLinkKey = useRef(lanLinkKey)
+  const lastOffline = useRef(offline)
+  const lastBusy = useRef(busy)
+  const phySavePending = useRef(false)
 
   function switchTab(next: BridgeTab) {
     setTab(next)
@@ -462,17 +473,40 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
   }
 
   useEffect(() => {
-    if (lastRollbackKey.current === rollbackKey) return
+    const rollbackChanged = lastRollbackKey.current !== rollbackKey
+    const linkChanged = lastLanLinkKey.current !== lanLinkKey
+    const reconnected = lastOffline.current && !offline
     lastRollbackKey.current = rollbackKey
-    if (tab === "ports") setPhyTick((v) => v + 1)
-  }, [rollbackKey, tab])
+    lastLanLinkKey.current = lanLinkKey
+    lastOffline.current = offline
+    if ((rollbackChanged || linkChanged || reconnected) && tab === "ports") {
+      setPhyTick((v) => v + 1)
+    }
+  }, [rollbackKey, lanLinkKey, offline, tab])
+
+  useEffect(() => {
+    const finished = lastBusy.current && !busy
+    lastBusy.current = busy
+    if (!finished || !phySavePending.current) return
+    phySavePending.current = false
+    if (tab !== "ports") return
+    setPhyTick((v) => v + 1)
+    const timer = window.setTimeout(() => setPhyTick((v) => v + 1), 4000)
+    return () => window.clearTimeout(timer)
+  }, [busy, tab])
+
+  useEffect(() => {
+    if (tab !== "ports" || phyState !== "error" || offline) return
+    const timer = window.setTimeout(() => setPhyTick((v) => v + 1), 2000)
+    return () => window.clearTimeout(timer)
+  }, [tab, phyState, offline])
 
   useEffect(() => {
     if (tab !== "ports") return
     const controller = new AbortController()
     setPhyState("loading")
     api<{ ports: PortPHYInfo[] }>("ports/phy", undefined,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]))
       .then((res) => {
         if (controller.signal.aborted) return
         setPhyPorts(res.ports || [])
@@ -730,7 +764,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
               <div>
                 <h2>物理网口与 PHY</h2>
                 <small>
-                  链路实时更新，手动刷新可获取 PHY 参数和错包、丢包计数。
+                  链路实时更新；修改 PHY 参数可能引起网口短时重连，稍候会自动刷新，也可点击「刷新 PHY」立即获取。
                 </small>
               </div>
               <Button variant="outline" size="sm" disabled={phyState === "loading" || busy}
@@ -889,6 +923,7 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
         <PHYModal
           port={phyEditing}
           close={() => setPhyEditing(undefined)}
+          onSave={() => { phySavePending.current = true }}
         />
       )}
       {removing !== undefined && (

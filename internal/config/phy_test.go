@@ -56,6 +56,8 @@ func (d *testPHY) run(cmd string, args ...string) (string, error) {
 		case "commit":
 			d.uciCommits++
 			return "", nil
+		case "show":
+			return "", nil
 		default:
 			panic("uci " + strings.Join(args, " "))
 		}

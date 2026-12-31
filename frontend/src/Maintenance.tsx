@@ -438,8 +438,8 @@ function HardwarePane({ initial }: { initial: HardwareStatus }) {
         <Toggle
           label="面板熄灯模式"
           hint={initial.leds?.some((led) => /los/i.test(led.name))
-            ? "熄灯时跳过名称含 LOS 的指示灯。"
-            : "未检测到独立的 LOS 灯节点。熄灯会影响 PON 和电源指示灯，关闭此模式后可能无法自动恢复。"}
+            ? "熄灯时跳过名称含 LOS 的指示灯，开机后也会自动恢复熄灯状态。"
+            : "未检测到独立的 LOS 灯节点。熄灯会影响 PON 和电源指示灯，关闭此模式后将自动恢复，开机后也会自动恢复熄灯状态。"}
           value={night}
           set={setNight}
         />

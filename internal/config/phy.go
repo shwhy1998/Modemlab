@@ -297,3 +297,121 @@ func (s *Store) restorePersistedPHY() []error {
 	}
 	return errs
 }
+
+// ExportPortPHY exports persisted per-port PHY configurations in deterministic order.
+func (s *Store) ExportPortPHY() []model.PortPHYConfig {
+	if s.mock {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		var out []model.PortPHYConfig
+		for _, name := range phyPortOrder {
+			if cfg, ok := s.mockPHY[name]; ok {
+				out = append(out, cfg)
+			}
+		}
+		return out
+	}
+	var out []model.PortPHYConfig
+	for _, name := range phyPortOrder {
+		snap := s.readPHYUCISnapshot(name)
+		if !snap.exists {
+			continue
+		}
+		spd, _ := strconv.Atoi(snap.speed)
+		out = append(out, model.PortPHYConfig{
+			Name:      name,
+			AutoNeg:   snap.autoneg != "0",
+			SpeedMbps: spd,
+			EEE:       snap.eee == "1",
+			Pause:     snap.pause == "1",
+		})
+	}
+	return out
+}
+
+// SaveMockHardware restores mock hardware config during rollback.
+func (s *Store) SaveMockHardware(cfg model.HardwareConfig) {
+	s.mu.Lock()
+	s.mockHW = cfg
+	s.mu.Unlock()
+}
+
+// SaveMockPHY restores mock PHY overrides during rollback.
+func (s *Store) SaveMockPHY(cfgs []model.PortPHYConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mockPHY = make(map[string]model.PortPHYConfig, len(cfgs))
+	for _, c := range cfgs {
+		s.mockPHY[c.Name] = c
+	}
+}
+
+// PlanPortPHYImport validates imported port PHY configs and returns preview steps.
+func (s *Store) PlanPortPHYImport(cfgs []model.PortPHYConfig) ([]string, error) {
+	seen := make(map[string]bool, len(cfgs))
+	var steps []string
+	for _, c := range cfgs {
+		speeds, ok := allowedPHYSpeeds[c.Name]
+		if !ok || !speeds[c.SpeedMbps] || (!c.AutoNeg && c.SpeedMbps == 0) {
+			return nil, fmt.Errorf("无效网口或协商速率: %s (%d)", c.Name, c.SpeedMbps)
+		}
+		if seen[c.Name] {
+			return nil, fmt.Errorf("重复的网口 PHY 配置: %s", c.Name)
+		}
+		seen[c.Name] = true
+		steps = append(steps, fmt.Sprintf("恢复 %s 物理层（自动协商 %s，速率 %d，EEE %s，流控 %s）",
+			c.Name, onOff(c.AutoNeg), c.SpeedMbps, onOff(c.EEE), onOff(c.Pause)))
+	}
+	return steps, nil
+}
+
+// ApplyPortPHYImport applies imported port PHY configs while gracefully skipping
+// unsupported per-port features (e.g. lan1 pause or lan2-lan4 EEE) and unchanged ports.
+func (s *Store) ApplyPortPHYImport(cfgs []model.PortPHYConfig) error {
+	if _, err := s.PlanPortPHYImport(cfgs); err != nil {
+		return err
+	}
+	if s.mock {
+		s.SaveMockPHY(cfgs)
+		return nil
+	}
+	for _, c := range cfgs {
+		cur := phy.Read(s.execCmd, c.Name)
+		target := cur
+		if c.AutoNeg {
+			target.Auto = true
+			if !cur.AutoKnown || !cur.Auto {
+				if err := s.runStep("ethtool", "-s", c.Name, "autoneg", "on"); err != nil {
+					return err
+				}
+			}
+		} else {
+			target.Auto, target.Speed, target.Duplex = false, c.SpeedMbps, "full"
+			if !cur.AutoKnown || cur.Auto || cur.Speed != c.SpeedMbps || cur.Duplex != "full" {
+				if err := s.runStep("ethtool", "-s", c.Name, "autoneg", "off", "speed", strconv.Itoa(c.SpeedMbps), "duplex", "full"); err != nil {
+					return err
+				}
+			}
+		}
+		if cur.EEEKnown {
+			target.EEE = c.EEE
+			if cur.EEE != c.EEE {
+				if err := s.runStep("ethtool", "--set-eee", c.Name, "eee", onOff(c.EEE)); err != nil {
+					return err
+				}
+			}
+		}
+		if cur.PauseKnown {
+			target.RX, target.TX = c.Pause, c.Pause
+			if (cur.RX || cur.TX) != c.Pause {
+				if err := s.runStep("ethtool", "-A", c.Name, "autoneg", onOff(cur.PauseAuto), "rx", onOff(c.Pause), "tx", onOff(c.Pause)); err != nil {
+					return err
+				}
+			}
+		}
+		if err := s.persistPHY(c.Name, target, cur.EEEKnown, cur.PauseKnown); err != nil {
+			return err
+		}
+	}
+	return nil
+}

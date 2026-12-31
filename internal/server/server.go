@@ -40,12 +40,13 @@ type Server struct {
 	sysRunner   func(string, ...string) (string, error)
 	reloadDelay time.Duration
 
-	fwMu       sync.Mutex
-	fwBusy     bool
-	fwPath     string
-	fwMaxBytes int64
-	fwRunner   func(string, ...string) (string, error)
-	fwState    firmwareState
+	fwMu            sync.Mutex
+	fwBusy          bool
+	fwPath          string
+	fwMaxBytes      int64
+	fwRunner        func(string, ...string) (string, error)
+	fwVerifyTimeout time.Duration
+	fwState         firmwareState
 
 	suTargetPath   string
 	suStagePath    string
@@ -575,6 +576,22 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		}
 		all = append(all, sshSteps...)
 	}
+	if bundle.Hardware != nil {
+		hwSteps, err := s.store.PlanHardware(*bundle.Hardware)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("硬件与电源配置校验失败: %v", err))
+			return
+		}
+		all = append(all, hwSteps...)
+	}
+	if len(bundle.PortPHY) > 0 {
+		phySteps, err := s.store.PlanPortPHYImport(bundle.PortPHY)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("网口 PHY 配置校验失败: %v", err))
+			return
+		}
+		all = append(all, phySteps...)
+	}
 
 	if dryRun || s.readOnly {
 		msg := "配置包校验通过（已解析为变更预览，可在预览窗确认后一键恢复）"
@@ -594,12 +611,16 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	prevBridge := s.store.GetBridge(s.col.CollectPPU())
 	prevNTP := s.store.GetNTP()
 	prevSSH := s.store.GetSSH()
+	prevHW := s.store.GetHardwareConfig()
+	prevPHY := s.store.ExportPortPHY()
 	rbStatus, err := s.rb.BeginApplying("导入完整配置", func() {
 		if s.mock {
 			s.store.SaveMockPON(prevPON)
 			s.store.SaveMockBridge(prevBridge)
 			s.store.SaveMockNTP(prevNTP)
 			s.store.SaveMockSSH(prevSSH)
+			s.store.SaveMockHardware(prevHW)
+			s.store.SaveMockPHY(prevPHY)
 		}
 	})
 	if err != nil {
@@ -624,6 +645,18 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	if bundle.SSH != nil {
 		if err := s.store.ApplySSH(*bundle.SSH); err != nil {
 			s.applyFailed(w, rbStatus.Token, "导入 SSH 配置失败", err)
+			return
+		}
+	}
+	if bundle.Hardware != nil {
+		if err := s.store.ApplyHardware(*bundle.Hardware); err != nil {
+			s.applyFailed(w, rbStatus.Token, "导入硬件与电源配置失败", err)
+			return
+		}
+	}
+	if len(bundle.PortPHY) > 0 {
+		if err := s.store.ApplyPortPHYImport(bundle.PortPHY); err != nil {
+			s.applyFailed(w, rbStatus.Token, "导入网口 PHY 配置失败", err)
 			return
 		}
 	}

@@ -63,13 +63,13 @@ func (s *Store) GetHardwareConfig() model.HardwareConfig {
 	if s.mock {
 		return cfg
 	}
-	gov := uciGet("cpufreq.cpufreq.governor0", "")
+	gov := s.uciGet("cpufreq.cpufreq.governor0", "")
 	if gov == "" {
-		gov = uciGet("cpufreq.global.governor", "schedutil")
+		gov = s.uciGet("cpufreq.global.governor", "schedutil")
 	}
 	return model.HardwareConfig{
 		Governor:     gov,
-		LEDNightMode: uciGet("modemlab.hardware.led_night_mode", "0") == "1",
+		LEDNightMode: s.uciGet("modemlab.hardware.led_night_mode", "0") == "1",
 	}
 }
 

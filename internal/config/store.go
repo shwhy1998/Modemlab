@@ -1188,6 +1188,7 @@ func (s *Store) PlanSSH(cfg model.SSHConfig) ([]string, error) {
 
 func (s *Store) ExportBundle(ppu model.PPUStatus) model.ConfigBundle {
 	sshCfg := s.GetSSH()
+	hwCfg := s.GetHardwareConfig()
 	return model.ConfigBundle{
 		SchemaVersion: 1,
 		ExportedAt:    time.Now(),
@@ -1195,6 +1196,8 @@ func (s *Store) ExportBundle(ppu model.PPUStatus) model.ConfigBundle {
 		Bridge:        s.GetBridge(ppu),
 		NTP:           s.GetNTP(),
 		SSH:           &sshCfg,
+		Hardware:      &hwCfg,
+		PortPHY:       s.ExportPortPHY(),
 	}
 }
 
