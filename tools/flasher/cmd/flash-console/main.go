@@ -45,10 +45,12 @@ type App struct {
 	tftpConn         *net.UDPConn
 	tftpActive       bool
 	tftpStats        string
-	allowEnvUpload   bool
-	uploadCh         chan []byte
+	transfer         *fileTransfer
+	step0State       string
 	busy             bool
 	step1OK          bool
+	step1BootID      string
+	restore          *restoreBinding
 	lastProbeAt      time.Time
 	lastTelnetOnline bool
 	lastSSHOnline    bool
@@ -87,12 +89,29 @@ func validateStockProcMTD(mtdOut string) error {
 }
 
 func validateZWRTProcMTD(mtdOut string) error {
-	low := strings.ToLower(mtdOut)
-	if !strings.Contains(low, "mtd2: 00400000") ||
-		!strings.Contains(low, "mtd6: 01000000") ||
-		!strings.Contains(low, "mtd7: 0d800000") ||
-		!strings.Contains(low, "ubi") {
-		return fmt.Errorf("ZWRT /proc/mtd 分区表不匹配 F7005TV3 布局 (需 mtd2=4M, mtd6=16M, mtd7=216M ubi)")
+	want := map[string]string{
+		"2": "00400000 parameter tags",
+		"6": "01000000 kernel",
+		"7": "0d800000 ubi",
+	}
+	row := regexp.MustCompile(`^mtd(0|[1-9][0-9]*):\s+([a-f0-9]{8})\s+[a-f0-9]{8}\s+"([^"]+)"$`)
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(strings.TrimSpace(mtdOut), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.Join(strings.Fields(line), " ") == "dev: size erasesize name" {
+			continue
+		}
+		m := row.FindStringSubmatch(line)
+		if m == nil || seen[m[1]] {
+			return fmt.Errorf("ZWRT /proc/mtd 格式错误或分区号重复")
+		}
+		seen[m[1]] = true
+		if expected, ok := want[m[1]]; ok && m[2]+" "+m[3] != expected {
+			return fmt.Errorf("ZWRT mtd%s 大小或标签不匹配 F7005TV3 布局，应为 %s", m[1], expected)
+		}
+	}
+	if !seen["2"] || !seen["6"] || !seen["7"] {
+		return fmt.Errorf("ZWRT /proc/mtd 缺少 F7005TV3 必需的 mtd2、mtd6 或 mtd7")
 	}
 	return nil
 }
@@ -287,17 +306,17 @@ func (a *App) startTFTP() error {
 		a.mu.Unlock()
 		return nil
 	}
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 69})
+	conn, err := a.listenTFTP(69)
 	if err != nil {
 		a.mu.Unlock()
-		return fmt.Errorf("监听 UDP 69 失败（请确认无其他 TFTP 程序占用或以管理员/root 运行）: %w", err)
+		return err
 	}
 	a.tftpConn = conn
 	a.tftpActive = true
 	a.tftpStats = "正在监听 UDP 69，等待光猫请求..."
 	a.mu.Unlock()
 
-	a.logf("OK", "内置 TFTP 服务已启动 (0.0.0.0:69)")
+	a.logf("OK", "内置 TFTP 服务已启动 (%s)", conn.LocalAddr())
 	go a.serveTFTP(conn)
 	return nil
 }
@@ -320,35 +339,31 @@ func (a *App) stopTFTP() {
 	}
 	a.tftpActive = false
 	a.tftpStats = "已停止"
-	a.allowEnvUpload = false
+	a.endTransferLocked()
 	a.mu.Unlock()
 	a.logf("INFO", "内置 TFTP 服务已停止")
 }
 
-func (a *App) resolveTFTPFile(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" || strings.ContainsAny(trimmed, "/\\") {
-		return ""
+func (a *App) resolveTFTPFile(name string, tr *fileTransfer) string {
+	if tr != nil {
+		switch tr.name {
+		case "env_final.bin", "env_stock.bin":
+			finalPath, stockPath := a.findEnvFiles()
+			if tr.name == "env_stock.bin" {
+				return stockPath
+			}
+			return finalPath
+		case "mtd_env_tool":
+			return a.findEnvTool()
+		}
 	}
-	base := strings.ToLower(filepath.Base(trimmed))
-	finalPath, stockPath := a.findEnvFiles()
-	switch base {
-	case "env_final.bin":
-		return finalPath
-	case "env_stock.bin":
-		return stockPath
-	case "mtd_env_tool", "mtd-env-tool-linux-arm64":
-		return a.findEnvTool()
-	case "test.itb":
+	if strings.HasSuffix(strings.ToLower(name), ".itb") && !strings.ContainsAny(name, "/\\") {
 		itb, _ := a.findFirmwareFiles()
-		return itb
-	default:
-		if strings.HasSuffix(base, ".itb") {
-			itb, _ := a.findFirmwareFiles()
+		if strings.EqualFold(name, "test.itb") || strings.EqualFold(name, filepath.Base(itb)) {
 			return itb
 		}
-		return ""
 	}
+	return ""
 }
 
 func (a *App) serveTFTP(conn *net.UDPConn) {
@@ -359,6 +374,10 @@ func (a *App) serveTFTP(conn *net.UDPConn) {
 			return
 		}
 		if n < 4 {
+			continue
+		}
+		if !raddr.IP.Equal(net.ParseIP(a.modemIP)) {
+			sendTFTPError(conn, raddr, 2, "peer not permitted")
 			continue
 		}
 		opcode := binary.BigEndian.Uint16(buf[0:2])
@@ -386,34 +405,42 @@ func (a *App) serveTFTP(conn *net.UDPConn) {
 	}
 }
 
-func (a *App) openTransferSocket(raddr *net.UDPAddr) (*net.UDPConn, error) {
-	bindIP := net.IPv4zero
-	if !raddr.IP.IsLoopback() {
-		if _, ok := hasLocalIP(a.pcIP); ok {
-			if parsed := net.ParseIP(a.pcIP); parsed != nil {
-				bindIP = parsed
-			}
+func (a *App) listenTFTP(port int) (*net.UDPConn, error) {
+	ip := net.ParseIP(a.pcIP).To4()
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
+		return nil, fmt.Errorf("请先为直连网卡设置有效的静态 IPv4 地址（当前配置 %q）", a.pcIP)
+	}
+	if !ip.IsLoopback() {
+		if _, ok := hasLocalIP(ip.String()); !ok {
+			return nil, fmt.Errorf("请先为直连网卡设置静态 IPv4 地址 %s，再启动 TFTP", ip)
 		}
 	}
-	tx, err := net.ListenUDP("udp4", &net.UDPAddr{IP: bindIP, Port: 0})
+	addr := &net.UDPAddr{IP: ip, Port: port}
+	conn, err := net.ListenUDP("udp4", addr)
 	if err != nil {
-		tx, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+		return nil, fmt.Errorf("监听 %s 失败，请检查端口占用与监听权限: %w", addr, err)
 	}
-	return tx, err
+	return conn, nil
 }
 
 func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]string) {
-	tx, err := a.openTransferSocket(raddr)
+	tr := a.matchTransfer(raddr, reqFile, false)
+	tx, err := a.listenTFTP(0)
 	if err != nil {
 		a.logf("ERR", "TFTP 创建传输端口失败: %v", err)
 		return
 	}
 	defer tx.Close()
 
-	fullPath := a.resolveTFTPFile(reqFile)
+	if tr != nil {
+		if !a.claimTransfer(tr, tx) {
+			return
+		}
+		reqFile = tr.name
+	}
+	fullPath := a.resolveTFTPFile(reqFile, tr)
 	if fullPath == "" {
 		sendTFTPError(tx, raddr, 1, "file not allowed or not found")
-		a.logf("ERR", "TFTP 拒绝未知请求 %q", reqFile)
 		return
 	}
 	data, err := os.ReadFile(fullPath)
@@ -451,7 +478,9 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 		pkt := append([]byte{0, 6}, oack.Bytes()...)
 		acked := false
 		for retry := 0; retry < 5 && !acked; retry++ {
-			_, _ = tx.WriteToUDP(pkt, raddr)
+			if _, err := tx.WriteToUDP(pkt, raddr); err != nil {
+				return
+			}
 			retryDeadline := time.Now().Add(2 * time.Second)
 			for {
 				_ = tx.SetReadDeadline(retryDeadline)
@@ -498,7 +527,30 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 
 		acked := false
 		for retry := 0; retry < 8 && !acked; retry++ {
-			_, _ = tx.WriteToUDP(pkt, raddr)
+			if tr != nil && !a.transferActive(tr) {
+				return
+			}
+			if retry == 1 {
+				a.logf("WARN", "TFTP %s 块 #%d 暂未确认，正在重发", reqFile, block)
+			}
+			var sendErr error
+			if tr != nil && len(chunk) < blkSize {
+				// The shell may report success before this goroutine reads the
+				// last ACK. Publish the final send atomically with revocation.
+				a.mu.Lock()
+				_, sendErr = tx.WriteToUDP(pkt, raddr)
+				tr.finalSent = sendErr == nil
+				a.mu.Unlock()
+			} else {
+				_, sendErr = tx.WriteToUDP(pkt, raddr)
+			}
+			if sendErr != nil {
+				if tr != nil && !a.transferActive(tr) {
+					return
+				}
+				a.logf("ERR", "TFTP 发送 %s 块 #%d 失败: %v", reqFile, block, sendErr)
+				return
+			}
 			retryDeadline := time.Now().Add(2 * time.Second)
 			for {
 				_ = tx.SetReadDeadline(retryDeadline)
@@ -529,7 +581,9 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 			return
 		}
 		offset = end
-		if block%1024 == 0 || len(chunk) < blkSize {
+		if tr != nil {
+			a.advanceTransfer(tr, block, end, len(data), nil)
+		} else if block%1024 == 0 || len(chunk) < blkSize {
 			pct := 100.0
 			if len(data) > 0 {
 				pct = float64(offset) * 100 / float64(len(data))
@@ -543,33 +597,32 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 		}
 		block++
 	}
-	a.mu.Lock()
-	a.tftpStats = fmt.Sprintf("已完成发送 %s (%d 字节)", reqFile, len(data))
-	a.mu.Unlock()
+	if tr == nil {
+		a.mu.Lock()
+		a.tftpStats = fmt.Sprintf("已完成发送 %s (%d 字节)", reqFile, len(data))
+		a.mu.Unlock()
+	}
 	a.logf("OK", "TFTP 发送完成: %s (%d 字节)", reqFile, len(data))
 }
 
 func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]string) {
-	tx, err := a.openTransferSocket(raddr)
+	tr := a.matchTransfer(raddr, reqFile, true)
+	tx, err := a.listenTFTP(0)
 	if err != nil {
 		a.logf("ERR", "TFTP 创建接收端口失败: %v", err)
 		return
 	}
 	defer tx.Close()
 
-	trimmed := strings.TrimSpace(reqFile)
-	base := strings.ToLower(filepath.Base(trimmed))
-	a.mu.Lock()
-	allowed := a.allowEnvUpload && trimmed != "" && !strings.ContainsAny(trimmed, "/\\") && base == "env_stock.bin"
-	ch := a.uploadCh
-	a.mu.Unlock()
-
-	if !allowed {
+	if tr == nil {
 		sendTFTPError(tx, raddr, 2, "upload not permitted")
-		a.logf("WARN", "TFTP 拒绝未授权上传请求 %q", reqFile)
+		return
+	}
+	if !a.claimTransfer(tr, tx) {
 		return
 	}
 
+	a.logf("INFO", "已收到光猫上传请求，正在接收 env_stock.bin")
 	blkSize := 512
 	var oack bytes.Buffer
 	hasOpt := false
@@ -590,11 +643,12 @@ func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 		_, _ = tx.WriteToUDP(pkt, raddr)
 	}
 
+	initialReply := []byte{0, 4, 0, 0}
 	if hasOpt {
-		pkt := append([]byte{0, 6}, oack.Bytes()...)
-		_, _ = tx.WriteToUDP(pkt, raddr)
-	} else {
-		sendAck(0)
+		initialReply = append([]byte{0, 6}, oack.Bytes()...)
+	}
+	if _, err := tx.WriteToUDP(initialReply, raddr); err != nil {
+		return
 	}
 
 	var received bytes.Buffer
@@ -602,9 +656,21 @@ func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 	buf := make([]byte, blkSize+64)
 	blockDeadline := time.Now().Add(8 * time.Second)
 	for {
-		_ = tx.SetReadDeadline(blockDeadline)
+		readDeadline := blockDeadline
+		if expectBlock == 1 && time.Until(blockDeadline) > 2*time.Second {
+			readDeadline = time.Now().Add(2 * time.Second)
+		}
+		_ = tx.SetReadDeadline(readDeadline)
 		n, from, err := tx.ReadFromUDP(buf)
 		if err != nil {
+			if timeout, ok := err.(net.Error); ok && timeout.Timeout() && readDeadline.Before(blockDeadline) {
+				if _, err := tx.WriteToUDP(initialReply, raddr); err == nil {
+					continue
+				}
+			}
+			if !a.transferActive(tr) {
+				return
+			}
 			a.logf("ERR", "TFTP 接收 env_stock.bin 超时或失败: %v", err)
 			return
 		}
@@ -617,6 +683,9 @@ func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 		}
 		op := binary.BigEndian.Uint16(buf[0:2])
 		blk := binary.BigEndian.Uint16(buf[2:4])
+		if !a.transferActive(tr) {
+			return
+		}
 		if op == 5 {
 			a.logf("ERR", "TFTP 客户端上报上传错误: %s", string(bytes.TrimRight(buf[4:n], "\x00")))
 			return
@@ -631,12 +700,18 @@ func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 			continue
 		}
 		chunk := buf[4:n]
-		if received.Len()+len(chunk) > ubootenv.EnvSize {
+		if len(chunk) > blkSize || received.Len()+len(chunk) > ubootenv.EnvSize {
 			sendTFTPError(tx, raddr, 3, "env_stock.bin exceeds 128 KiB limit")
 			a.logf("ERR", "TFTP 上传 env_stock.bin 超出 128 KiB 上限，已中止")
 			return
 		}
 		received.Write(chunk)
+		// Publish the complete payload before the final ACK can unblock the shell.
+		var final []byte
+		if len(chunk) < blkSize {
+			final = received.Bytes()
+		}
+		a.advanceTransfer(tr, blk, received.Len(), ubootenv.EnvSize, final)
 		sendAck(blk)
 		if len(chunk) < blkSize {
 			break
@@ -645,16 +720,17 @@ func (a *App) handleTFTPWRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 		blockDeadline = time.Now().Add(8 * time.Second)
 	}
 
-	data := received.Bytes()
-	a.mu.Lock()
-	a.tftpStats = fmt.Sprintf("已接收 env_stock.bin (%d 字节)，等待校验", len(data))
-	a.mu.Unlock()
-	a.logf("INFO", "TFTP 接收 env_stock.bin 完成 (%d 字节)", len(data))
-
-	if ch != nil {
-		select {
-		case ch <- data:
-		default:
+	a.logf("INFO", "TFTP 接收 env_stock.bin 完成 (%d 字节)", received.Len())
+	// Keep the transfer port briefly so a lost final ACK doesn't turn a
+	// complete upload into a client timeout. Never append duplicate DATA.
+	_ = tx.SetReadDeadline(time.Now().Add(8 * time.Second))
+	for a.transferActive(tr) {
+		n, from, err := tx.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		if sameUDPAddr(from, raddr) && n >= 4 && binary.BigEndian.Uint16(buf[:2]) == 3 && binary.BigEndian.Uint16(buf[2:4]) == expectBlock {
+			sendAck(expectBlock)
 		}
 	}
 }
@@ -889,17 +965,27 @@ func (t *TelnetClient) filterIAC(data []byte, out *bytes.Buffer) {
 }
 
 func (t *TelnetClient) readUntilMatch(timeout time.Duration, match func(string) bool) (string, error) {
+	dl := time.Now().Add(timeout)
+	return t.readUntilDeadline(func() time.Time { return dl }, 0, func(b []byte) bool { return match(string(b)) })
+}
+
+func (t *TelnetClient) readUntilDeadline(deadline func() time.Time, limit int, match func([]byte) bool) (string, error) {
 	var out bytes.Buffer
 	buf := make([]byte, 4096)
-	dl := time.Now().Add(timeout)
-	for time.Now().Before(dl) {
-		_ = t.conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	for {
+		dl := deadline()
+		if !time.Now().Before(dl) {
+			return out.String(), fmt.Errorf("timeout waiting for telnet response")
+		}
+		_ = t.conn.SetReadDeadline(dl)
 		n, err := t.conn.Read(buf)
 		if n > 0 {
 			t.filterIAC(buf[:n], &out)
-			s := out.String()
-			if match(s) {
-				return s, nil
+			if limit > 0 && out.Len() > limit {
+				return "", fmt.Errorf("光猫回显超过限制")
+			}
+			if match(out.Bytes()) {
+				return out.String(), nil
 			}
 		}
 		if err != nil {
@@ -909,7 +995,6 @@ func (t *TelnetClient) readUntilMatch(timeout time.Duration, match func(string) 
 			return out.String(), err
 		}
 	}
-	return out.String(), fmt.Errorf("timeout waiting for telnet response")
 }
 
 func (t *TelnetClient) readUntil(substrs []string, timeout time.Duration) (string, error) {
@@ -924,15 +1009,28 @@ func (t *TelnetClient) readUntil(substrs []string, timeout time.Duration) (strin
 }
 
 func (t *TelnetClient) exec(cmd string, timeout time.Duration) (string, error) {
-	_, err := t.conn.Write([]byte(cmd + "; echo DONE_\"\"MARK_8787\r\n"))
+	_, err := t.conn.Write([]byte(cmd + "; rc=$?; echo; echo \"${rc}:\"DONE_\"\"MARK_8787\r\n"))
 	if err != nil {
 		return "", err
 	}
 	out, err := t.readUntil([]string{"DONE_MARK_8787"}, timeout)
-	if idx := strings.Index(out, "DONE_MARK_8787"); idx >= 0 {
-		out = out[:idx]
+	if err != nil {
+		return out, err
 	}
-	return out, err
+	idx := strings.Index(out, "DONE_MARK_8787")
+	if idx < 0 {
+		return out, fmt.Errorf("Telnet completion marker missing")
+	}
+	start := strings.LastIndex(out[:idx], "\n")
+	if start < 0 {
+		return out[:idx], fmt.Errorf("Telnet exit status missing")
+	}
+	status := strings.TrimSpace(out[start+1 : idx])
+	out = out[:start]
+	if status != "0:" {
+		return out, fmt.Errorf("Telnet command failed or exit status invalid: %q", status)
+	}
+	return out, nil
 }
 
 func sshBaseArgs(modemIP string) []string {
@@ -945,21 +1043,22 @@ func sshBaseArgs(modemIP string) []string {
 	}
 }
 
-func saveStockEnvSafely(stockOut string, raw []byte) (keptExisting bool, err error) {
-	if existing, rerr := os.ReadFile(stockOut); rerr == nil {
-		if _, _, verr := ubootenv.ValidateEnvBlob(existing); verr == nil {
-			return true, nil
+func saveStockEnvSafely(stockOut string, raw []byte) (stock []byte, keptExisting bool, err error) {
+	_, statErr := os.Lstat(stockOut)
+	existed := statErr == nil
+	stock, err = ubootenv.EnsureStockBackup(stockOut, raw)
+	if err != nil {
+		if existed {
+			return nil, true, fmt.Errorf("现有备份与当前环境不匹配或备份文件无效，已保留备份并停止；请核对设备和工作目录: %w", err)
 		}
+		return nil, false, fmt.Errorf("保存原厂备份 %s 失败（拒绝使用异常或已转换的 env 作为原厂备份）: %w", stockOut, err)
 	}
-	if _, _, ferr := validateFinalEnv(raw); ferr == nil {
-		return false, fmt.Errorf("光猫当前 env 已是 ZWRT 启动配置且本地无原厂备份，已拒绝写入 backup/env_stock.bin 防止污染原厂备份")
-	}
-	if werr := os.WriteFile(stockOut, raw, 0o644); werr != nil {
-		return false, fmt.Errorf("保存 %s 失败: %w", stockOut, werr)
-	}
-	return false, nil
+	return stock, existed, nil
 }
 
+func envMatchesBackup(stock, current []byte, _ string) bool {
+	return ubootenv.ValidateDeviceEnv(stock, current) == nil
+}
 func (a *App) sshRun(cmd string) (string, error) {
 	args := append(sshBaseArgs(a.modemIP), cmd)
 	c := exec.Command("ssh", args...)
@@ -969,20 +1068,26 @@ func (a *App) sshRun(cmd string) (string, error) {
 
 // --- Workflow Actions ---
 
-func (a *App) runStep0PrepareEnv(user, pass string) error {
+func (a *App) runStep0PrepareEnv(user, pass string) (result error) {
 	a.mu.Lock()
 	if a.busy {
 		a.mu.Unlock()
 		return fmt.Errorf("已有任务正在执行中")
 	}
 	a.busy = true
+	a.step0State = "running"
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
 		a.busy = false
-		a.allowEnvUpload = false
-		a.uploadCh = nil
+		a.step0State = "success"
+		if result != nil {
+			a.step0State = "failed"
+		}
 		a.mu.Unlock()
+		if result != nil {
+			a.logf("ERR", "步骤 0 失败（未动闪存）: %v", result)
+		}
 	}()
 
 	if !a.isTFTPActive() {
@@ -1004,6 +1109,10 @@ func (a *App) runStep0PrepareEnv(user, pass string) error {
 	}
 	defer tc.conn.Close()
 
+	return a.prepareEnv(tc)
+}
+
+func (a *App) prepareEnv(tc *TelnetClient) error {
 	mtdOut, err := tc.exec("cat /proc/mtd", 10*time.Second)
 	if err != nil {
 		return fmt.Errorf("读取光猫 /proc/mtd 失败: %w", err)
@@ -1014,7 +1123,9 @@ func (a *App) runStep0PrepareEnv(user, pass string) error {
 	}
 	a.logf("OK", "原厂 /proc/mtd 分区表核对通过 (mtd1=3M u-boot, mtd3=4M param)")
 
-	_, _ = tc.exec("rm -f /tmp/env_stock.bin", 10*time.Second)
+	if _, err := tc.exec("rm -f /tmp/env_stock.bin", 10*time.Second); err != nil {
+		return fmt.Errorf("未能确认备份准备命令完成，已中止: %w", err)
+	}
 	out, err := tc.exec("mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_stock.bin", 20*time.Second)
 	if err != nil {
 		return fmt.Errorf("读取原厂环境变量失败: %v (%s)", err, strings.TrimSpace(out))
@@ -1029,24 +1140,10 @@ func (a *App) runStep0PrepareEnv(user, pass string) error {
 	}
 	a.logf("INFO", "光猫端 env_stock.bin MD5=%s，开启受限 TFTP 上传接收...", modemMD5)
 
-	ch := make(chan []byte, 1)
-	a.mu.Lock()
-	a.uploadCh = ch
-	a.allowEnvUpload = true
-	a.mu.Unlock()
-
-	pushOut, err := tc.exec(fmt.Sprintf("tftp -p -l /tmp/env_stock.bin -r env_stock.bin %s", a.pcIP), 30*time.Second)
+	raw, err := a.receiveStock(tc)
 	if err != nil {
-		return fmt.Errorf("光猫回传 env_stock.bin 失败: %v (%s)", err, strings.TrimSpace(pushOut))
+		return err
 	}
-
-	var raw []byte
-	select {
-	case raw = <-ch:
-	case <-time.After(10 * time.Second):
-		return fmt.Errorf("等待 TFTP 接收 env_stock.bin 超时")
-	}
-
 	if len(raw) != ubootenv.EnvSize {
 		return fmt.Errorf("接收到的 env_stock.bin 长度异常: %d (期望 %d)", len(raw), ubootenv.EnvSize)
 	}
@@ -1058,7 +1155,17 @@ func (a *App) runStep0PrepareEnv(user, pass string) error {
 		return fmt.Errorf("env_stock.bin MD5 不匹配: 本地=%s 光猫=%s", stockMD5, modemMD5)
 	}
 
-	finalBlob, err := ubootenv.BuildZWRTEnv(raw, a.pcIP)
+	backupDir := filepath.Join(a.baseDir, "backup")
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		return fmt.Errorf("创建 backup 目录失败: %w", err)
+	}
+	stockOut := filepath.Join(backupDir, "env_stock.bin")
+	stockBlob, keptExisting, err := saveStockEnvSafely(stockOut, raw)
+	if err != nil {
+		return err
+	}
+
+	finalBlob, err := ubootenv.BuildZWRTEnv(stockBlob, a.pcIP)
 	if err != nil {
 		return fmt.Errorf("合成 env_final.bin 失败: %w", err)
 	}
@@ -1067,17 +1174,8 @@ func (a *App) runStep0PrepareEnv(user, pass string) error {
 		return fmt.Errorf("新生成的 env_final.bin 校验失败: %w", err)
 	}
 
-	backupDir := filepath.Join(a.baseDir, "backup")
-	if err := os.MkdirAll(backupDir, 0o755); err != nil {
-		return fmt.Errorf("创建 backup 目录失败: %w", err)
-	}
-	stockOut := filepath.Join(backupDir, "env_stock.bin")
-	keptExisting, err := saveStockEnvSafely(stockOut, raw)
-	if err != nil {
-		return err
-	}
 	finalOut := filepath.Join(a.baseDir, "env_final.bin")
-	if err := os.WriteFile(finalOut, finalBlob, 0o644); err != nil {
+	if err := ubootenv.WriteFinalEnv(finalOut, stockBlob, finalBlob, a.pcIP); err != nil {
 		return fmt.Errorf("保存 %s 失败: %w", finalOut, err)
 	}
 
@@ -1096,6 +1194,7 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 		a.mu.Unlock()
 		return fmt.Errorf("已有任务正在执行中")
 	}
+	a.step1OK = false
 	a.busy = true
 	a.mu.Unlock()
 	defer func() {
@@ -1166,15 +1265,56 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 		a.logf("ERR", "原厂分区表校验失败（未动闪存）:\n%s", strings.TrimSpace(mtdOut))
 		return err
 	}
-
-	a.logf("INFO", "光猫拉取安全写工具 mtd_env_tool ...")
-	_, _ = tc.exec("rm -f /tmp/mtd_env_tool /tmp/env_check.bin /tmp/"+targetName, 10*time.Second)
-	out, err := tc.exec(fmt.Sprintf("tftp -g -r mtd_env_tool -l /tmp/mtd_env_tool %s", a.pcIP), 30*time.Second)
-	if err != nil {
-		a.logf("ERR", "拉取 mtd_env_tool 失败（未动闪存）: %v | %s", err, strings.TrimSpace(out))
-		return fmt.Errorf("拉取 mtd_env_tool 超时或失败（未动闪存）")
+	var bootID string
+	if !isRestore {
+		bootID, err = tc.readBootID()
+		if err != nil {
+			return fmt.Errorf("读取 boot_id 失败，未写入: %w", err)
+		}
+		if stockPath == "" {
+			return fmt.Errorf("本地未找到原厂备份 env_stock.bin，请先执行步骤 0，未写入")
+		}
+		stock, e := os.ReadFile(stockPath)
+		if e != nil {
+			return fmt.Errorf("读取原厂备份失败，未写入: %w", e)
+		}
+		preOut, e := tc.exec("rm -f /tmp/env_precheck.bin && mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_precheck.bin && md5sum /tmp/env_precheck.bin", 30*time.Second)
+		if e != nil {
+			return fmt.Errorf("读取当前环境失败，未写入: %w", e)
+		}
+		if !writeEnvMatchesBackup(stock, envBytes, a.pcIP, strings.ToLower(md5HexRe.FindString(preOut))) {
+			return fmt.Errorf("当前设备环境或生成文件与备份不匹配，未写入")
+		}
+		a.mu.Lock()
+		a.restore = newRestoreBinding(bootID, stock)
+		a.mu.Unlock()
 	}
-	out, err = tc.exec("chmod +x /tmp/mtd_env_tool && md5sum /tmp/mtd_env_tool", 15*time.Second)
+	if isRestore {
+		id, e := tc.readBootID()
+		if e != nil {
+			return fmt.Errorf("读取 boot_id 失败，未恢复: %w", e)
+		}
+		a.mu.Lock()
+		bound := a.restore.matches(id, envBytes)
+		a.mu.Unlock()
+		if !bound {
+			preOut, preErr := tc.exec("rm -f /tmp/env_precheck.bin && mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_precheck.bin && md5sum /tmp/env_precheck.bin", 30*time.Second)
+			if preErr != nil {
+				return fmt.Errorf("恢复被拒绝：本进程未绑定该启动实例，且无法读取当前闪存核对一致性: %w", preErr)
+			}
+			if !restoreEnvMatchesCurrent(envBytes, a.pcIP, strings.ToLower(md5HexRe.FindString(preOut))) {
+				return fmt.Errorf("恢复被拒绝：本进程未绑定该启动实例，且当前光猫环境变量与该原厂备份不匹配")
+			}
+		}
+	}
+	a.logf("INFO", "光猫拉取安全写工具 mtd_env_tool ...")
+	if _, err := tc.exec("rm -f /tmp/mtd_env_tool /tmp/env_check.bin /tmp/"+targetName, 10*time.Second); err != nil {
+		return fmt.Errorf("未能确认传输准备命令完成（未动闪存）: %w", err)
+	}
+	if err := a.pullFile(tc, "mtd_env_tool"); err != nil {
+		return err
+	}
+	out, err := tc.exec("chmod +x /tmp/mtd_env_tool && md5sum /tmp/mtd_env_tool", 15*time.Second)
 	if err != nil || !strings.Contains(strings.ToLower(out), toolMD5) {
 		a.logf("ERR", "mtd_env_tool MD5 不匹配（未动闪存，本地=%s）: %s", toolMD5, strings.TrimSpace(out))
 		return fmt.Errorf("mtd_env_tool 校验失败（未动闪存）")
@@ -1182,10 +1322,8 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 	a.logf("OK", "mtd_env_tool 校验通过 (MD5=%s)", toolMD5[:12])
 
 	a.logf("INFO", "光猫拉取 %s ...", targetName)
-	out, err = tc.exec(fmt.Sprintf("tftp -g -r %s -l /tmp/%s %s", targetName, targetName, a.pcIP), 30*time.Second)
-	if err != nil {
-		a.logf("ERR", "拉取 %s 失败（未动闪存）: %v | %s", targetName, err, strings.TrimSpace(out))
-		return fmt.Errorf("拉取 %s 失败（未动闪存）", targetName)
+	if err := a.pullFile(tc, targetName); err != nil {
+		return err
 	}
 	out, err = tc.exec("md5sum /tmp/"+targetName, 15*time.Second)
 	if err != nil || !strings.Contains(strings.ToLower(out), expectedMD5) {
@@ -1211,6 +1349,7 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 	if !isRestore {
 		a.mu.Lock()
 		a.step1OK = true
+		a.step1BootID = bootID
 		a.mu.Unlock()
 		a.logf("OK", "写入并回读校验 100%% 通过！(MD5=%s)。现在可以点击【步骤 2：重启并 TFTP 引导内存版】", expectedMD5)
 	} else {
@@ -1228,7 +1367,12 @@ func (a *App) runStep2Reboot(user, pass string) error {
 		a.mu.Unlock()
 		return fmt.Errorf("已有任务正在执行中")
 	}
+	if !a.step1OK || a.step1BootID == "" {
+		a.mu.Unlock()
+		return fmt.Errorf("步骤 1 尚未成功写入并回读校验，禁止重启")
+	}
 	a.busy = true
+	writtenBootID := a.step1BootID
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
@@ -1251,7 +1395,10 @@ func (a *App) runStep2Reboot(user, pass string) error {
 		a.logf("ERR", "步骤 2 连接失败: %v", err)
 		return fmt.Errorf("连接 Telnet 失败: %w", err)
 	}
-	_, _ = tc.conn.Write([]byte("reboot\r\n"))
+	defer tc.conn.Close()
+	if err := a.sendGuardedReboot(tc, writtenBootID); err != nil {
+		return err
+	}
 	time.Sleep(500 * time.Millisecond)
 	_ = tc.conn.Close()
 	a.logf("OK", "reboot 已发送！请观察上方 TFTP 传输状态，约 30–60 秒后 SSH (%s:22) 变绿即可执行步骤 3", a.modemIP)
@@ -1260,51 +1407,25 @@ func (a *App) runStep2Reboot(user, pass string) error {
 
 func isExpectedSysupgradeResult(out string, err error) error {
 	low := strings.ToLower(out)
-	failMarkers := []string{
-		"image check failed",
-		"invalid image",
-		"not supported",
-		"no such file",
-		"metadata not found",
-		"cannot open",
-		"checksum",
-		"corrupted",
-	}
-	hasFail := false
-	for _, m := range failMarkers {
-		if strings.Contains(low, m) {
-			hasFail = true
-			break
+	for _, marker := range []string{
+		"failed", "failure", "error", "invalid image", "not supported", "no such file",
+		"not found", "cannot ", "can't ", "checksum mismatch", "corrupt", "aborted",
+		"permission denied", "request timed out", "refused", "ubus call system sysupgrade:",
+	} {
+		if strings.Contains(low, marker) {
+			return fmt.Errorf("sysupgrade 执行失败：%s", strings.TrimSpace(out))
 		}
-	}
-	if err == nil {
-		if hasFail && !strings.Contains(low, "commencing upgrade") {
-			return fmt.Errorf("sysupgrade 执行失败: %s", strings.TrimSpace(out))
-		}
-		return nil
-	}
-	if hasFail {
-		return fmt.Errorf("sysupgrade 执行失败: %v (%s)", err, strings.TrimSpace(out))
 	}
 	var exitErr *exec.ExitError
-	isSSHDisconnect := errors.As(err, &exitErr) && exitErr.ExitCode() == 255
-	disconnectMarkers := []string{
-		"commencing upgrade",
-		"sending term",
-		"sending kill",
-		"performing system upgrade",
-		"closed by remote host",
-		"connection reset",
+	if errors.As(err, &exitErr) && exitErr.ExitCode() != 255 && exitErr.ExitCode() >= 0 {
+		return fmt.Errorf("sysupgrade 执行失败：%w (%s)", err, strings.TrimSpace(out))
 	}
-	for _, m := range disconnectMarkers {
-		if strings.Contains(low, m) {
-			return nil
-		}
-	}
-	if isSSHDisconnect {
+	// SSH may close after the start message. A disconnect alone proves nothing.
+	start := regexp.MustCompile(`(?m)^(?:[^\n]*upgrade: )?commencing upgrade\. closing all shell sessions\.\s*$`)
+	if (err == nil || exitErr != nil && exitErr.ExitCode() == 255) && start.MatchString(low) {
 		return nil
 	}
-	return fmt.Errorf("sysupgrade 返回异常: %v (%s)", err, strings.TrimSpace(out))
+	return fmt.Errorf("sysupgrade 结果未知，无法确认升级启动（%v，%s）", err, strings.TrimSpace(out))
 }
 
 func (a *App) runStep3Sysupgrade() error {
@@ -1330,60 +1451,20 @@ func (a *App) runStep3Sysupgrade() error {
 		return fmt.Errorf("计算本地 sysupgrade.bin SHA256 失败")
 	}
 
-	a.logf("INFO", "核对 ZWRT 内存版 /proc/mtd 分区表...")
-	mtdOut, err := a.sshRun("cat /proc/mtd")
-	if err != nil {
-		return fmt.Errorf("SSH 连接 ZWRT 内存版失败: %v (%s)", err, mtdOut)
-	}
-	if err := validateZWRTProcMTD(mtdOut); err != nil {
-		a.logf("ERR", "分区表不匹配预期 F7005TV3 布局，已紧急中止！\n%s", mtdOut)
-		return err
-	}
-	a.logf("OK", "分区表核对 100%% 匹配 (mtd2=4M, mtd6=16M kernel, mtd7=216M ubi)")
-
-	a.logf("INFO", "上传正式固件至光猫 /tmp/sysupgrade.bin（尚未触碰 mtd7）...")
-	_, _ = a.sshRun("rm -f /tmp/sysupgrade.bin")
 	inFile, err := os.Open(sysBin)
 	if err != nil {
 		return err
 	}
-	upArgs := append(sshBaseArgs(a.modemIP), "cat > /tmp/sysupgrade.bin")
-	upCmd := exec.Command("ssh", upArgs...)
-	upCmd.Stdin = inFile
-	upOut, err := upCmd.CombinedOutput()
-	_ = inFile.Close()
-	if err != nil {
-		return fmt.Errorf("上传 sysupgrade.bin 失败（未动闪存）: %v (%s)", err, string(upOut))
-	}
-
-	chkOut, err := a.sshRun("sha256sum /tmp/sysupgrade.bin")
-	if err != nil || !strings.Contains(strings.ToLower(chkOut), localSHA) {
-		return fmt.Errorf("光猫端 sysupgrade.bin SHA256 校验失败（未动闪存）: %s", chkOut)
-	}
-	a.logf("OK", "光猫端 sysupgrade.bin SHA256 核对一致 (%s)", localSHA[:16])
-
-	a.logf("INFO", "执行 sysupgrade -T 镜像兼容性预检...")
-	if testOut, err := a.sshRun("sysupgrade -T /tmp/sysupgrade.bin"); err != nil {
-		a.logf("ERR", "镜像兼容性预检失败（未动闪存）: %v\n%s", err, strings.TrimSpace(testOut))
-		return fmt.Errorf("镜像兼容性预检失败（未动闪存）: %s", strings.TrimSpace(testOut))
-	}
-	a.logf("OK", "镜像兼容性预检通过，开始格式化 /dev/mtd7 ...")
-
-	fmtOut, err := a.sshRun("ubidetach -m 7 2>/dev/null || true; ubiformat /dev/mtd7 -y")
-	if err != nil {
-		a.logf("ERR", "ubiformat 失败: %v\n%s", err, fmtOut)
-		return fmt.Errorf("ubiformat 失败")
-	}
-	a.logf("OK", "mtd7 UBI 格式化完成")
-
-	a.logf("INFO", "执行 sysupgrade -n /tmp/sysupgrade.bin（SSH 断开属正常现象，切勿断电！）...")
-	suOut, err := a.sshRun("sysupgrade -n /tmp/sysupgrade.bin")
-	if checkErr := isExpectedSysupgradeResult(suOut, err); checkErr != nil {
-		a.logf("ERR", "%v", checkErr)
-		return checkErr
-	}
-	a.logf("OK", "sysupgrade 已触发，请勿断电！等待 30–60 秒后访问 http://%s 打开 Modemlab 控制台。输出: %s", a.modemIP, strings.TrimSpace(suOut))
-	return nil
+	defer inFile.Close()
+	return a.runUpgrade(func(script string, stdin io.Reader) (string, error) {
+		if stdin == nil {
+			return a.sshRun(script)
+		}
+		cmd := exec.Command("ssh", append(sshBaseArgs(a.modemIP), script)...)
+		cmd.Stdin = stdin
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}, inFile, localSHA)
 }
 
 // --- HTTP Handlers & Embedded UI ---
@@ -1438,26 +1519,29 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	a.mu.Lock()
 	resp := map[string]any{
-		"pc_ip":          a.pcIP,
-		"modem_ip":       a.modemIP,
-		"local_ips":      ips,
-		"has_static_ip":  hasStatic,
-		"telnet_online":  telnetOnline,
-		"ssh_online":     sshOnline,
-		"tftp_active":    a.tftpActive,
-		"tftp_stats":     a.tftpStats,
-		"busy":           a.busy,
-		"step1_ok":       a.step1OK,
-		"env_final_ok":   envFinalOK,
-		"env_final_crc":  envFinalCRC,
-		"env_stock_ok":   envStockOK,
-		"env_stock_crc":  envStockCRC,
-		"env_tool_ok":    toolPath != "",
-		"test_itb":       filepath.Base(itb),
-		"test_itb_ok":    itb != "",
-		"sysupgrade_bin": filepath.Base(sysBin),
-		"sysupgrade_ok":  sysBin != "",
-		"logs":           a.logs,
+		"pc_ip":             a.pcIP,
+		"modem_ip":          a.modemIP,
+		"local_ips":         ips,
+		"has_static_ip":     hasStatic,
+		"telnet_online":     telnetOnline,
+		"ssh_online":        sshOnline,
+		"tftp_active":       a.tftpActive,
+		"tftp_stats":        a.tftpStats,
+		"busy":              a.busy,
+		"step1_ok":          a.step1OK,
+		"step0_state":       a.step0State,
+		"env_stock_present": stockPath != "",
+		"env_final_present": finalPath != "",
+		"env_final_ok":      envFinalOK,
+		"env_final_crc":     envFinalCRC,
+		"env_stock_ok":      envStockOK,
+		"env_stock_crc":     envStockCRC,
+		"env_tool_ok":       toolPath != "",
+		"test_itb":          filepath.Base(itb),
+		"test_itb_ok":       itb != "",
+		"sysupgrade_bin":    filepath.Base(sysBin),
+		"sysupgrade_ok":     sysBin != "",
+		"logs":              append([]LogEntry(nil), a.logs...),
 	}
 	a.mu.Unlock()
 
@@ -1560,7 +1644,8 @@ const indexHTML = `<!DOCTYPE html>
   .stat-val { font-size:14px; font-weight:600; }
   .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); } .muted { color:var(--muted); }
   .step-title { font-size:15px; font-weight:600; margin:0 0 8px; }
-  .step-desc { font-size:13px; color:var(--muted); margin:0 0 12px; line-height:1.5; }
+  .step-desc { font-size:13px; margin:0 0 12px; line-height:1.5; overflow-wrap:anywhere; }
+  .step-desc:not(.ok):not(.err) { color:var(--muted); }
   .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
   label { font-size:12px; color:var(--muted); display:flex; align-items:center; gap:6px; }
   input[type="text"], input[type="password"] { background:#020617; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 10px; font-size:13px; }
@@ -1610,21 +1695,22 @@ const indexHTML = `<!DOCTYPE html>
 
   <div class="card">
     <div class="step-title">步骤 0：备份原厂 env 并合成 env_final.bin</div>
-    <div class="step-desc">校验原厂 <code>/proc/mtd</code> 后通过 <code>mtd_debug read</code> 备份 Block 20（128 KiB），经受限 TFTP 上传校验 CRC32 与 MD5，保存至 <code>backup/env_stock.bin</code> 并自动生成 <code>env_final.bin</code>（仅修改 <code>serverip</code> / <code>mtdparts</code> / <code>bootcmd</code>）。</div>
+    <div class="step-desc">填好 Telnet 登录信息后点击下方按钮，无需手动设置环境变量。工具会启动 TFTP 并读取原厂备份，回传失败时尝试通过当前 Telnet 会话读取。通过长度、CRC32 和 MD5 校验后，保存 <code>backup/env_stock.bin</code> 并生成 <code>env_final.bin</code>。本步骤不写闪存。</div>
     <button data-action="1" onclick="confirmCall('确认读取并备份原厂 env 并合成 env_final.bin？', '/api/step0/prepare-env', true)">执行步骤 0：备份并合成 env</button>
   </div>
 
   <div class="card">
     <div class="step-title">步骤 1：写入并双重校验 env_final.bin（mtd1 @ 0x280000）</div>
-    <div class="step-desc">校验 <code>env_final.bin</code>（CRC32、<code>mtdparts</code>、<code>bootcmd</code>）与 <code>mtd_env_tool</code> 后精准擦写 128 KiB，并使用原厂 <code>mtd_debug read</code> 二次独立复核；异常时请勿重启并一键回退。</div>
+    <div class="step-desc">确认步骤 0 成功后执行。校验 <code>env_final.bin</code>（CRC32、<code>mtdparts</code>、<code>bootcmd</code>）与 <code>mtd_env_tool</code> 后精准擦写 128 KiB，并使用原厂 <code>mtd_debug read</code> 二次独立复核。写入及复核可能耗时较长，请等待结果并勿断电或重复点击。异常时请勿重启，查看具体错误并按需回退。</div>
     <button data-action="1" onclick="confirmCall('确认向光猫 mtd1 0x280000 写入 env_final.bin？', '/api/step1/write-env', true)">执行步骤 1：写入并校验 env</button>
     <button data-action="1" class="danger" onclick="confirmCall('确认写回原厂 env_stock.bin？', '/api/step1/restore-env', true)">紧急回退：恢复 env_stock.bin</button>
+    <div id="step1-result" class="step-desc" role="status" style="margin:8px 0 0;overflow-wrap:anywhere" hidden></div>
   </div>
 
   <div class="card">
     <div class="step-title">步骤 2：重启光猫并通过 TFTP 引导 test.itb</div>
     <div class="step-desc">确认步骤 1 通过、TFTP 运行中且 <code>test.itb</code> 就绪后点击。约 30–60 秒后上方状态变为 <strong>ZWRT SSH 在线</strong> 即可继续步骤 3。</div>
-    <button data-action="1" onclick="confirmCall('确认重启光猫并从 TFTP 引导 test.itb？', '/api/step2/reboot', true)">执行步骤 2：重启并引导内存版</button>
+    <button id="btn-step2" data-action="1" disabled onclick="confirmCall('确认重启光猫并从 TFTP 引导 test.itb？', '/api/step2/reboot', true)">执行步骤 2：重启并引导内存版</button>
   </div>
 
   <div class="card">
@@ -1650,6 +1736,12 @@ function esc(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 async function callApi(url, withCreds) {
+  const result = url.startsWith('/api/step1/') ? document.getElementById('step1-result') : null;
+  if (result) {
+    result.hidden = false;
+    result.className = 'step-desc muted';
+    result.textContent = '正在执行，请等待写入及校验完成…';
+  }
   try {
     const opts = { method: 'POST' };
     if (withCreds) {
@@ -1661,8 +1753,16 @@ async function callApi(url, withCreds) {
     }
     const r = await fetch(url, opts);
     const j = await r.json();
+    if (result) {
+      result.className = 'step-desc ' + (j.ok ? 'ok' : 'err');
+      result.textContent = j.ok ? '操作成功，校验通过' : '操作失败：' + j.error;
+    }
     if (!j.ok) alert('操作失败: ' + j.error);
   } catch (e) {
+    if (result) {
+      result.className = 'step-desc err';
+      result.textContent = '请求异常：' + e;
+    }
     alert('请求异常: ' + e);
   }
   refresh();
@@ -1678,6 +1778,8 @@ async function refresh() {
     const s = await r.json();
     document.getElementById('st-busy').style.display = s.busy ? '' : 'none';
     document.querySelectorAll('button[data-action]').forEach(btn => { btn.disabled = !!s.busy; });
+    const btnStep2 = document.getElementById('btn-step2');
+    if (btnStep2) btnStep2.disabled = !!s.busy || !s.step1_ok;
     document.getElementById('st-ip').innerHTML = s.has_static_ip
       ? '<span class="ok">已就绪 (' + esc(s.pc_ip) + ')</span>'
       : '<span class="warn">未配置 ' + esc(s.pc_ip) + ' (当前: ' + esc((s.local_ips || []).join(', ')) + ')</span>';
@@ -1685,13 +1787,23 @@ async function refresh() {
     if (s.telnet_online) m.push('<span class="ok">原厂 Telnet 在线</span>');
     if (s.ssh_online) m.push('<span class="ok">ZWRT SSH 在线</span>');
     document.getElementById('st-modem').innerHTML = m.length ? m.join(' / ') : '<span class="muted">未连接</span>';
-    if (s.env_final_ok && s.env_stock_ok) {
-      document.getElementById('st-env').innerHTML = '<span class="ok">CRC32 校验通过 (' + esc(s.env_final_crc) + ')</span>';
-    } else if (s.env_stock_ok) {
-      document.getElementById('st-env').innerHTML = '<span class="warn">仅 stock 就绪 (' + esc(s.env_stock_crc) + ')</span>';
+    const stockStatus = 'stock ' + (s.env_stock_ok ? '(' + esc(s.env_stock_crc) + ')' : s.env_stock_present ? '无效' : '缺失');
+    const finalStatus = 'final ' + (s.env_final_ok ? '(' + esc(s.env_final_crc) + ')' : s.env_final_present ? '无效' : '缺失');
+    const envFiles = '<br><small class="muted">' + stockStatus + ' / ' + finalStatus + '</small>';
+    let envStatus;
+    if (s.step0_state === 'running') {
+      envStatus = '<span class="warn">步骤 0 执行中，请等待</span>';
+    } else if (s.step0_state === 'failed') {
+      envStatus = '<span class="err">步骤 0 失败，请查看日志</span>' + envFiles;
+    } else if (s.env_final_ok && s.env_stock_ok) {
+      envStatus = s.step0_state === 'success' ? '<span class="ok">CRC32 校验通过</span>' + envFiles
+        : '<span class="warn">现有 env 校验通过，本次尚未执行步骤 0</span>' + envFiles;
+    } else if (s.env_stock_present || s.env_final_present) {
+      envStatus = '<span class="err">env 文件缺失或无效，请执行步骤 0</span>' + envFiles;
     } else {
-      document.getElementById('st-env').innerHTML = '<span class="warn">待执行步骤 0</span>';
+      envStatus = '<span class="muted">点击步骤 0 自动备份，无需手填</span>';
     }
+    document.getElementById('st-env').innerHTML = envStatus;
     document.getElementById('st-tool').innerHTML = s.env_tool_ok
       ? '<span class="ok">已就绪</span>'
       : '<span class="err">缺少 mtd-env-tool-linux-arm64</span>';
@@ -1872,4 +1984,37 @@ func main() {
 		fmt.Fprintf(os.Stderr, "启动失败: %v\n", err)
 		os.Exit(1)
 	}
+}
+func writeEnvMatchesBackup(stock, final []byte, pcIP, currentMD5 string) bool {
+	if err := ubootenv.ValidateFinalEnv(stock, final, pcIP); err != nil {
+		return false
+	}
+	_, stockMD5, err := ubootenv.ValidateEnvBlob(stock)
+	if err != nil {
+		return false
+	}
+	_, finalMD5, err := ubootenv.ValidateEnvBlob(final)
+	return err == nil && (currentMD5 == stockMD5 || currentMD5 == finalMD5)
+}
+
+func restoreEnvMatchesCurrent(stock []byte, pcIP, currentMD5 string) bool {
+	if currentMD5 == "" {
+		return false
+	}
+	if err := ubootenv.ValidateStockEnv(stock); err != nil {
+		return false
+	}
+	_, stockMD5, err := ubootenv.ValidateEnvBlob(stock)
+	if err != nil {
+		return false
+	}
+	if currentMD5 == stockMD5 {
+		return true
+	}
+	derived, err := ubootenv.BuildZWRTEnv(stock, pcIP)
+	if err != nil {
+		return false
+	}
+	_, derivedMD5, err := ubootenv.ValidateEnvBlob(derived)
+	return err == nil && currentMD5 == derivedMD5
 }
