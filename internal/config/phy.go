@@ -108,7 +108,11 @@ func (s *Store) PreparePHY(c model.PortPHYConfig) (RuntimeChange, error) {
 	if len(ops) == 0 {
 		return change, errors.New("网口参数没有变化，请刷新后重试")
 	}
+	prevUCI := s.readPHYUCISnapshot(c.Name)
+	change.Steps = append(change.Steps, fmt.Sprintf("uci set %s=phy && uci commit modemlab", phyUCISection(c.Name)))
+
 	var attempted int
+	var persistAttempted bool
 	change.Apply = func() error {
 		for i, op := range ops {
 			// An ioctl may fail after modifying some fields.
@@ -120,7 +124,8 @@ func (s *Store) PreparePHY(c model.PortPHYConfig) (RuntimeChange, error) {
 				return fmt.Errorf("%s %s 设置未通过回读校验", c.Name, op.set[0])
 			}
 		}
-		return nil
+		persistAttempted = true
+		return s.persistPHY(c.Name, target, old.EEEKnown, old.PauseKnown)
 	}
 	change.Undo = func() error {
 		var errs []error
@@ -136,7 +141,159 @@ func (s *Store) PreparePHY(c model.PortPHYConfig) (RuntimeChange, error) {
 				errs = append(errs, fmt.Errorf("%s %s 回滚未通过回读校验", c.Name, op.restore[0]))
 			}
 		}
+		if persistAttempted {
+			if err := s.restorePHYUCISnapshot(c.Name, prevUCI); err != nil {
+				errs = append(errs, err)
+			} else {
+				persistAttempted = false
+			}
+		}
 		return errors.Join(errs...)
 	}
 	return change, nil
+}
+
+var phyPortOrder = []string{"lan1", "lan2", "lan3", "lan4"}
+
+func phyUCISection(name string) string {
+	return "modemlab.phy_" + name
+}
+
+func boolUCI(v bool) string {
+	if v {
+		return "1"
+	}
+	return "0"
+}
+
+type phyUCISnapshot struct {
+	exists  bool
+	autoneg string
+	speed   string
+	eee     string
+	pause   string
+}
+
+func (s *Store) readPHYUCISnapshot(name string) phyUCISnapshot {
+	sec := phyUCISection(name)
+	if s.uciGet(sec, "") == "" {
+		return phyUCISnapshot{}
+	}
+	return phyUCISnapshot{
+		exists:  true,
+		autoneg: s.uciGet(sec+".autoneg", ""),
+		speed:   s.uciGet(sec+".speed", ""),
+		eee:     s.uciGet(sec+".eee", ""),
+		pause:   s.uciGet(sec+".pause", ""),
+	}
+}
+
+func (s *Store) persistPHY(name string, target phy.State, eeeKnown, pauseKnown bool) error {
+	if err := ensureUCIConfigFile(s.configPath); err != nil {
+		return err
+	}
+	sec := phyUCISection(name)
+	if err := s.runStep("uci", "set", sec+"=phy"); err != nil {
+		return err
+	}
+	if err := s.runStep("uci", "set", sec+".autoneg="+boolUCI(target.Auto)); err != nil {
+		return err
+	}
+	if !target.Auto && target.Speed > 0 {
+		if err := s.runStep("uci", "set", sec+".speed="+strconv.Itoa(target.Speed)); err != nil {
+			return err
+		}
+	} else {
+		_, _ = s.execCmd("uci", "delete", sec+".speed")
+	}
+	if eeeKnown {
+		if err := s.runStep("uci", "set", sec+".eee="+boolUCI(target.EEE)); err != nil {
+			return err
+		}
+	} else {
+		_, _ = s.execCmd("uci", "delete", sec+".eee")
+	}
+	if pauseKnown {
+		if err := s.runStep("uci", "set", sec+".pause="+boolUCI(target.RX || target.TX)); err != nil {
+			return err
+		}
+	} else {
+		_, _ = s.execCmd("uci", "delete", sec+".pause")
+	}
+	return s.runStep("uci", "commit", "modemlab")
+}
+
+func (s *Store) restorePHYUCISnapshot(name string, snap phyUCISnapshot) error {
+	sec := phyUCISection(name)
+	if !snap.exists {
+		_, _ = s.execCmd("uci", "delete", sec)
+		return s.runStep("uci", "commit", "modemlab")
+	}
+	if err := ensureUCIConfigFile(s.configPath); err != nil {
+		return err
+	}
+	if err := s.runStep("uci", "set", sec+"=phy"); err != nil {
+		return err
+	}
+	fields := [][2]string{
+		{"autoneg", snap.autoneg},
+		{"speed", snap.speed},
+		{"eee", snap.eee},
+		{"pause", snap.pause},
+	}
+	for _, kv := range fields {
+		if kv[1] != "" {
+			if err := s.runStep("uci", "set", sec+"."+kv[0]+"="+kv[1]); err != nil {
+				return err
+			}
+		} else {
+			_, _ = s.execCmd("uci", "delete", sec+"."+kv[0])
+		}
+	}
+	return s.runStep("uci", "commit", "modemlab")
+}
+
+func (s *Store) restorePersistedPHY() []error {
+	var errs []error
+	for _, name := range phyPortOrder {
+		snap := s.readPHYUCISnapshot(name)
+		if !snap.exists {
+			continue
+		}
+		cur := phy.Read(s.execCmd, name)
+		switch snap.autoneg {
+		case "1":
+			if !cur.AutoKnown || !cur.Auto {
+				if err := s.runStep("ethtool", "-s", name, "autoneg", "on"); err != nil {
+					errs = append(errs, fmt.Errorf("恢复 %s 自动协商失败: %w", name, err))
+				}
+			}
+		case "0":
+			spd, err := strconv.Atoi(snap.speed)
+			if err == nil && allowedPHYSpeeds[name][spd] && spd > 0 {
+				if !cur.AutoKnown || cur.Auto || cur.Speed != spd || cur.Duplex != "full" {
+					if err := s.runStep("ethtool", "-s", name, "autoneg", "off", "speed", strconv.Itoa(spd), "duplex", "full"); err != nil {
+						errs = append(errs, fmt.Errorf("恢复 %s 固定速率 %dM 失败: %w", name, spd, err))
+					}
+				}
+			}
+		}
+		if snap.eee == "0" || snap.eee == "1" {
+			wantEEE := snap.eee == "1"
+			if cur.EEEKnown && cur.EEE != wantEEE {
+				if err := s.runStep("ethtool", "--set-eee", name, "eee", onOff(wantEEE)); err != nil {
+					errs = append(errs, fmt.Errorf("恢复 %s EEE 失败: %w", name, err))
+				}
+			}
+		}
+		if snap.pause == "0" || snap.pause == "1" {
+			wantPause := snap.pause == "1"
+			if cur.PauseKnown && (cur.RX || cur.TX) != wantPause {
+				if err := s.runStep("ethtool", "-A", name, "autoneg", onOff(cur.PauseAuto), "rx", onOff(wantPause), "tx", onOff(wantPause)); err != nil {
+					errs = append(errs, fmt.Errorf("恢复 %s 流控失败: %w", name, err))
+				}
+			}
+		}
+	}
+	return errs
 }

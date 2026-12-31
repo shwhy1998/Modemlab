@@ -453,6 +453,8 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
   const [phyEditing, setPhyEditing] = useState<PortPHYInfo>()
   const [phyTick, setPhyTick] = useState(0)
   const [phyState, setPhyState] = useState<"loading" | "ready" | "error">("loading")
+  const rollbackKey = `${o.rollback?.token ?? ""}:${o.rollback?.phase ?? ""}:${pending ? 1 : 0}`
+  const lastRollbackKey = useRef(rollbackKey)
 
   function switchTab(next: BridgeTab) {
     setTab(next)
@@ -460,10 +462,15 @@ function Channels({ initial }: { initial: BridgePageConfig }) {
   }
 
   useEffect(() => {
+    if (lastRollbackKey.current === rollbackKey) return
+    lastRollbackKey.current = rollbackKey
+    if (tab === "ports") setPhyTick((v) => v + 1)
+  }, [rollbackKey, tab])
+
+  useEffect(() => {
     if (tab !== "ports") return
     const controller = new AbortController()
     setPhyState("loading")
-    setPhyPorts([])
     api<{ ports: PortPHYInfo[] }>("ports/phy", undefined,
       AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
       .then((res) => {

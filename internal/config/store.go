@@ -33,6 +33,7 @@ type Store struct {
 	authKeysPath       string
 	sysupgradeConfPath string
 	configPath         string
+	ledsDir            string
 
 	mu         sync.RWMutex
 	mockPON    model.PONConfig
@@ -52,6 +53,7 @@ func NewStore(mock bool) *Store {
 		authKeysPath:       "/etc/dropbear/authorized_keys",
 		sysupgradeConfPath: "/etc/sysupgrade.conf",
 		configPath:         "/etc/config/modemlab",
+		ledsDir:            "/sys/class/leds",
 		mockPON: model.PONConfig{
 			Mode:            "10gepon_asym",
 			OperatorID:      "CTC",
@@ -1194,6 +1196,18 @@ func (s *Store) ExportBundle(ppu model.PPUStatus) model.ConfigBundle {
 		NTP:           s.GetNTP(),
 		SSH:           &sshCfg,
 	}
+}
+
+func (s *Store) uciGet(key, fallback string) string {
+	out, err := s.execCmd("uci", "get", key)
+	if err != nil {
+		return fallback
+	}
+	v := strings.TrimSpace(out)
+	if v == "" {
+		return fallback
+	}
+	return v
 }
 
 func uciGet(key, fallback string) string {

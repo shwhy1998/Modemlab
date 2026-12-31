@@ -65,6 +65,13 @@ func main() {
 	go col.RunHistory(sampleCtx)
 	go col.RunTraffic(sampleCtx)
 	store := config.NewStore(*mockMode)
+	if !*mockMode && !*readOnly {
+		if errs := store.RestorePersistedHardware(); len(errs) > 0 {
+			for _, err := range errs {
+				log.Printf("boot restore warning: %v", err)
+			}
+		}
+	}
 	rb := apply.NewManager(*mockMode, *readOnly)
 	srv := server.New(col, store, rb, *mockMode, *readOnly)
 	if !*noAuth {

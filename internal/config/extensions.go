@@ -134,23 +134,47 @@ func (s *Store) ApplyHardware(cfg model.HardwareConfig) error {
 		return err
 	}
 	if cfg.LEDNightMode {
-		if entries, err := os.ReadDir("/sys/class/leds"); err == nil {
-			for _, e := range entries {
-				name := e.Name()
-				if strings.Contains(strings.ToLower(name), "los") {
-					continue
-				}
-				_ = os.WriteFile(filepath.Join("/sys/class/leds", name, "trigger"), []byte("none"), 0o644)
-				_ = os.WriteFile(filepath.Join("/sys/class/leds", name, "brightness"), []byte("0"), 0o644)
-			}
-		}
+		_ = applyLEDNightMode(s.ledsDir)
 	} else {
 		// 恢复 UCI 预设的 LED 触发策略（如 netdev / default-on）
 		_, _ = s.execCmd("/etc/init.d/led", "restart")
 		// /etc/config/system 未托管 power/pon 灯时，手动恢复其常亮状态
-		restoreUnmanagedLEDs("/sys/class/leds")
+		restoreUnmanagedLEDs(s.ledsDir)
 	}
 	return nil
+}
+
+func applyLEDNightMode(ledsDir string) error {
+	entries, err := os.ReadDir(ledsDir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.Contains(strings.ToLower(name), "los") {
+			continue
+		}
+		_ = os.WriteFile(filepath.Join(ledsDir, name, "trigger"), []byte("none"), 0o644)
+		_ = os.WriteFile(filepath.Join(ledsDir, name, "brightness"), []byte("0"), 0o644)
+	}
+	return nil
+}
+
+// RestorePersistedHardware replays persisted LED night mode and per-port PHY
+// settings on daemon startup. Errors are returned for logging without blocking
+// service startup.
+func (s *Store) RestorePersistedHardware() []error {
+	if s.mock {
+		return nil
+	}
+	var errs []error
+	if s.uciGet("modemlab.hardware.led_night_mode", "0") == "1" {
+		if err := applyLEDNightMode(s.ledsDir); err != nil {
+			errs = append(errs, fmt.Errorf("恢复面板熄灯模式失败: %w", err))
+		}
+	}
+	errs = append(errs, s.restorePersistedPHY()...)
+	return errs
 }
 
 func restoreUnmanagedLEDs(ledsDir string) {
