@@ -3,7 +3,7 @@
 面向 **ZTE ZXHN F7005TV3**（`ZX279133`，1× 2.5G `lan1` + 3× 1G `lan2~lan4`，10G-EPON 非对称 / XG-PON 双模，兼容 EPON / GPON）的纯光猫二层桥接固件与单二进制 Go Web 控制台，基于 `fxfall/ZWRT`（ImmortalWrt 25.12 / Linux 7.3.x，`npu_pon` / `zfp-l2b`）。
 
 > [!NOTE]
-> **上游 `fxfall/ZWRT` NNP 架构适配排期说明**：上游 `fxfall/ZWRT` 已下线原 `next` 分支（`npu_pon` / `zfp-l2b` 驱动栈），并将全新单体驱动 `kmod-nnp` + 预编译微码 `nnp-firmware` 的 `nnp` 分支转正为唯一默认分支 `master`。该变更同时涉及 `.github/workflows/build-f7005tv3.yml` 构建链（目前暂无法直接触发云编译）与 `Modemlab` 底层 `sysfs` / `debugfs` 接口适配；且上游 `master` 的 `10G-EPON`、`ZX279133` 外置 `RTL8221B` 2.5G 口及冷启动业务流下发仍处于初期收敛阶段。因此**已发布的现网固件维持当前稳定底座，暂不跟进重编**，`Modemlab` 向 `kmod-nnp` 架构的整体迁移已纳入后续排期，待上游核心问题收敛后统一完成适配与实机验收。
+> **上游 `fxfall/ZWRT` NNP 架构适配说明**：上游 `fxfall/ZWRT` 已下线原 `next` 分支（`npu_pon` / `zfp-l2b` 驱动栈），并将单体驱动 `kmod-nnp` + 预编译微码 `nnp-firmware` 的 `nnp` 分支转正为默认分支 `master`。经源码与上游核实，当前 `master` **尚未提供面向纯桥接光猫的 PON↔LAN 二层透明桥接硬件直通**（PON 口已关闭二层桥接硬件回退，PPPoE 等非 IP 帧回退 CPU 软转发），且 `10G-EPON`、外置 `RTL8221B` 2.5G 口及冷启动业务流下发仍待收敛。因此**现网固件维持已发布的稳定底座，暂不推进 `master` 适配或云编译重编**（`.github/workflows/build-f7005tv3.yml` 暂不可直接触发），后续进展以 [fxfall/ZWRT#839](https://github.com/fxfall/ZWRT/issues/839) 为前置条件，待上游明确补齐 PON 纯桥接硬件卸载后再评估迁移；Go Web 控制台仍可独立热更。
 
 ## 核心定位
 
