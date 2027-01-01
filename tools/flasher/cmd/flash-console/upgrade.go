@@ -12,7 +12,9 @@ import (
 // never be interpreted as an empty mount table or an unattached UBI.
 const upgradeGuard = `
 owned_guard=
+restore_node=
 stop() {
+	[ -z "$restore_node" ] || restore_health
 	if [ -n "$owned_guard" ]; then
 		rmdir "$owned_guard" || { echo MODEMLAB_BLOCKED >&2; exit 1; }
 	fi
@@ -22,6 +24,26 @@ stop() {
 check_boot() {
 	boot=$(cat /proc/sys/kernel/random/boot_id) || stop boot_id
 	[ "$boot" = "$1" ] || stop "boot_id changed"
+}
+health_absent() {
+	# The init script controls all instances, including ones without an open FD.
+	for exe in /proc/[0-9]*/exe; do
+		[ "$exe" != "$1/exe" ] || continue
+		other=$(readlink "$exe" 2>/dev/null) || { [ ! -e "$exe" ] && continue; return 2; }
+		[ "$other" != /usr/sbin/ubihealthd ] || return 1
+	done
+	return 0
+}
+check_health_owner() {
+	target="/dev/${ubi_node##*/}"
+	[ -z "$other_ubi" ] || stop "multiple UBI devices"
+	[ -x /etc/init.d/ubihealthd ] || stop "ubihealthd service unavailable"
+	[ "$(readlink "$1/exe")" = /usr/sbin/ubihealthd ] || stop "$target busy"
+	# Compare the full NUL-delimited argv, including the device argument.
+	want=$(printf '%s\000' /usr/sbin/ubihealthd -f -d "$target" | sha256sum) || stop "ubihealthd argv"
+	got=$(sha256sum < "$1/cmdline") || stop "ubihealthd cmdline"
+	[ "$got" = "$want" ] || stop "$target busy: unexpected ubihealthd arguments"
+	health_absent "$1" || stop "multiple ubihealthd instances or unknown process"
 }
 check_idle() {
 	board=$(cat /tmp/sysinfo/board_name) || stop board_name
@@ -39,22 +61,33 @@ check_idle() {
 		awk 'NR > 1 { exit 1 }' /proc/swaps || stop "swap active"
 	fi
 	[ -r /sys/class/ubi ] && [ -x /sys/class/ubi ] || stop "UBI state unavailable"
-	attached=no
+	ubi_node=
+	other_ubi=
+	health_owner=
 	for node in /sys/class/ubi/ubi[0-9]*; do
 		case "$node" in *_*) continue ;; esac
 		[ -d "$node" ] || continue
+		case "${node##*/ubi}" in ''|*[!0-9]*|0?*) stop "invalid UBI device" ;; esac
 		num=$(cat "$node/mtd_num") || stop "missing mtd_num"
 		case "$num" in
-			7) attached=yes ;;
-			0|[1-9]|[1-9][0-9]*) ;;
-			*) stop "invalid mtd_num" ;;
+			''|*[!0-9]*|0?*) stop "invalid mtd_num" ;;
+			7) [ -z "$ubi_node" ] || stop "ambiguous mtd7"; ubi_node=$node ;;
+			*) other_ubi=$node ;;
 		esac
 	done
 	for fd in /proc/[0-9]*/fd/*; do
 		[ -c "$fd" ] || [ -b "$fd" ] || continue
 		target=$(readlink "$fd") || { [ -L "$fd" ] && stop "cannot check open devices"; continue; }
-		case "$target" in /dev/mtd7|/dev/mtd7ro|/dev/mtdblock7|/dev/ubi*) stop "$target busy" ;; esac
+		case "$target" in
+			/dev/mtd7|/dev/mtd7ro|/dev/mtdblock7) stop "$target busy" ;;
+			/dev/ubi*)
+				[ "$1" = defer ] && [ -n "$ubi_node" ] && [ "$target" = "/dev/${ubi_node##*/}" ] || stop "$target busy"
+				owner=${fd%/fd/*}
+				[ -z "$health_owner" ] || [ "$health_owner" = "$owner" ] || stop "$target busy"
+				health_owner=$owner ;;
+		esac
 	done
+	[ -z "$health_owner" ] || check_health_owner "$health_owner"
 }
 `
 
@@ -62,7 +95,7 @@ const upgradeProbe = upgradeGuard + `
 boot=$(cat /proc/sys/kernel/random/boot_id) || stop boot_id
 echo "MODEMLAB_BOOT $boot"
 [ ! -d "/tmp/.modemlab-upgrade-$boot" ] || { echo MODEMLAB_BLOCKED; exit 1; }
-check_idle
+check_idle defer
 cat /proc/mtd
 `
 
@@ -71,9 +104,30 @@ cat /proc/mtd
 // mkdir must win before touching the shared image. Only an explicit preflight
 // rejection releases the directory. Never clean it up on signals or EXIT.
 const upgradeApply = `
+restore_health() {
+	[ -n "$restore_node" ] || return 0
+	# Never reattach UBI, or start a service against a different mapping.
+	if ! current_boot=$(cat /proc/sys/kernel/random/boot_id) || [ "$current_boot" != "$expected_boot" ] ||
+	   ! current_mtd=$(cat "$restore_node/mtd_num" 2>/dev/null) || [ "$current_mtd" != 7 ]; then
+		echo "ubihealthd 未恢复：原启动或 mtd7 附着状态已改变或无法核实" >&2
+	elif ! health_absent ""; then
+		echo "ubihealthd 进程仍在或状态不明，未重复启动，请核实服务状态" >&2
+	elif ! /etc/init.d/ubihealthd start >&2; then
+		echo "ubihealthd 恢复失败，请检查服务状态" >&2
+	else
+		echo "已请求恢复 ubihealthd，请核实服务状态" >&2
+	fi
+	restore_node=
+}
 check_hash() {
 	sum=$(sha256sum "$1") || stop "sha256sum $1"
 	[ "${sum%% *}" = "$2" ] || stop "SHA256 mismatch: $1"
+}
+recheck() {
+	check_boot "$expected_boot"
+	check_hash /tmp/sysupgrade.bin "$image_sha"
+	check_hash /proc/mtd "$mtd_sha"
+	check_idle "$1"
 }
 check_boot "$expected_boot"
 guard="/tmp/.modemlab-upgrade-$expected_boot"
@@ -86,18 +140,35 @@ owned_guard=$guard
 rm -f /tmp/sysupgrade.bin && (umask 077; set -C; cat > /tmp/sysupgrade.bin) || stop "upload"
 check_hash /tmp/sysupgrade.bin "$image_sha"
 sysupgrade -T /tmp/sysupgrade.bin || stop "sysupgrade -T"
-check_boot "$expected_boot"
-check_hash /tmp/sysupgrade.bin "$image_sha"
-check_hash /proc/mtd "$mtd_sha"
-check_idle
-if [ "$attached" = yes ]; then
+recheck defer
+if [ -n "$health_owner" ]; then
+	# On interruption restore only the service, retaining the boot guard.
+	trap 'restore_health' EXIT
+	trap 'exit 1' HUP INT TERM
+	restore_node=$ubi_node
+	/etc/init.d/ubihealthd stop >&2 || stop "ubihealthd stop"
+	for attempt in 1 2 3 4 5; do
+		check_idle defer
+		[ "$ubi_node" = "$restore_node" ] || stop "mtd7 mapping changed"
+		[ -n "$health_owner" ] || break
+		sleep 1 || stop "ubihealthd wait"
+	done
+	recheck strict
+	[ "$ubi_node" = "$restore_node" ] || stop "mtd7 mapping changed"
+	echo MODEMLAB_HEALTH_RELEASED
+	sysupgrade -T /tmp/sysupgrade.bin || stop "sysupgrade -T"
+	recheck strict
+	[ "$ubi_node" = "$restore_node" ] || stop "mtd7 mapping changed"
+fi
+if [ -n "$ubi_node" ]; then
 	ubidetach -m 7 || stop "ubidetach -m 7"
-	check_idle
-	[ "$attached" = no ] || stop "mtd7 still attached"
+	recheck strict
+	[ -z "$ubi_node" ] || stop "mtd7 still attached"
 fi
 check_boot "$expected_boot"
 mkdir "$owned_guard/formatting" || stop "cannot mark formatting"
 owned_guard=
+restore_node=
 echo MODEMLAB_FORMATTING
 ubiformat /dev/mtd7 -y || { echo MODEMLAB_FORMAT_FAILED; exit 1; }
 echo MODEMLAB_FORMATTED
@@ -131,6 +202,9 @@ func (a *App) runUpgrade(run func(string, io.Reader) (string, error), image io.R
 	a.logf("INFO", "独占上传 /tmp/sysupgrade.bin，校验 SHA256 和 sysupgrade -T，复查安全条件后格式化 mtd7 并升级。切勿断电！")
 	bind := fmt.Sprintf("expected_boot=%s\nimage_sha=%s\nmtd_sha=%x\n", boot, localSHA, sha256.Sum256([]byte(mtd)))
 	out, err = run(upgradeGuard+bind+upgradeApply, image)
+	if strings.Contains(out, "MODEMLAB_HEALTH_RELEASED") {
+		a.logf("INFO", "已临时停止 ubihealthd 并核实 UBI 占用已释放。")
+	}
 	if strings.Contains(out, "MODEMLAB_STOP ") && !strings.Contains(out, "MODEMLAB_FORMAT") && !strings.Contains(out, "MODEMLAB_BLOCKED") {
 		return fmt.Errorf("升级前检查失败（未格式化）：%s", strings.TrimSpace(out))
 	}
