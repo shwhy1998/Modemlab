@@ -1,5 +1,7 @@
 # Modemlab
 
+**[加入 Telegram 交流群](https://t.me/+YIZ3-voH3ug4NDBl)**，讨论刷机、桥接配置和故障排查。分享截图或日志前，请遮盖密码、LOID、SN 和 MAC 地址。
+
 面向 **ZTE ZXHN F7005TV3**（`ZX279133`，1× 2.5G `lan1` + 3× 1G `lan2~lan4`，10G-EPON 非对称 / XG-PON 双模，兼容 EPON / GPON）的纯光猫二层桥接固件与单二进制 Go Web 控制台，基于 `fxfall/ZWRT`（ImmortalWrt 25.12 / Linux 7.3.x，`npu_pon` / `zfp-l2b`）。
 
 > [!NOTE]
