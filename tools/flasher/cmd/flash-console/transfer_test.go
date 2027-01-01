@@ -79,18 +79,20 @@ func TestTFTPRequiresConfiguredLocalIPv4(t *testing.T) {
 
 func TestTFTPFilePermissions(t *testing.T) {
 	a := &App{baseDir: t.TempDir(), modemIP: "127.0.0.1"}
-	for _, file := range []string{"f7005tv3-ram.itb", "env_final.bin", "env_stock.bin", "mtd_env_tool"} {
+	for _, file := range []string{"env_final.bin", "env_stock.bin", "mtd_env_tool"} {
 		if err := os.WriteFile(filepath.Join(a.baseDir, file), []byte("fixture"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{"test.itb", "f7005tv3-ram.itb"} {
-		if a.resolveTFTPFile(file, nil) != filepath.Join(a.baseDir, "f7005tv3-ram.itb") {
-			t.Errorf("boot file %s unavailable", file)
+	image := firmwareTestFIT(8)
+	firmwareTestWrite(t, a.baseDir, testNativeBoot, image)
+	for _, file := range []string{"test.itb", testNativeBoot} {
+		if got, err := a.tftpPayload(file, nil); err != nil || !bytes.Equal(got, image) {
+			t.Errorf("boot file %s unavailable: %v", file, err)
 		}
 	}
 	for _, file := range []string{"env_final.bin", "env_stock.bin", "mtd_env_tool", "mtd-env-tool-linux-arm64", "other.itb", "../test.itb"} {
-		if a.resolveTFTPFile(file, nil) != "" {
+		if _, err := a.tftpPayload(file, nil); err == nil {
 			t.Errorf("unexpected public file %s", file)
 		}
 	}

@@ -16,6 +16,8 @@ import (
 
 const (
 	mtdDevice     = "/dev/mtd1"
+	writerLock    = "/tmp/.modemlab-mtd1.lock"
+	pendingDir    = "/tmp/.modemlab-env-pending"
 	expectEraseSz = ubootenv.EnvSize
 
 	// Linux arm64 <uapi/mtd/mtd-abi.h> ioctl constants
@@ -49,12 +51,37 @@ func ioctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintf(os.Stderr, "usage: %s <env_image_128k.bin | --check>\n", os.Args[0])
+	args := os.Args[1:]
+	if len(args) < 1 || len(args) > 2 ||
+		len(args) == 1 && args[0] == "--confirm" ||
+		len(args) == 2 && (args[0] == "--check" || args[0] == "--idle") {
+		fmt.Fprintf(os.Stderr, "usage: %s <env_image_128k.bin [expected_md5] | --check | --idle | --confirm expected_md5>\n", os.Args[0])
 		os.Exit(2)
 	}
 
-	if os.Args[1] == "--check" {
+	// Never unlink the lock file. All tool instances (including a newly
+	// uploaded binary) must contend on the same inode. --idle is a snapshot,
+	// so every writer takes its own nonblocking lock through readback/exit.
+	lock, err := os.OpenFile(writerLock, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "open writer lock failed: %v\n", err)
+		os.Exit(1)
+	}
+	defer lock.Close()
+	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() {
+		fmt.Fprintln(os.Stderr, "invalid writer lock file")
+		os.Exit(1)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		fmt.Fprintf(os.Stderr, "writer busy or lock unavailable: %v\n", err)
+		os.Exit(1)
+	}
+	if args[0] == "--idle" {
+		fmt.Println("IDLE_OK")
+		return
+	}
+
+	if args[0] == "--check" || args[0] == "--confirm" {
 		f, err := os.Open(mtdDevice)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "open %s failed: %v\n", mtdDevice, err)
@@ -73,12 +100,27 @@ func main() {
 			os.Exit(1)
 		}
 		sum := md5.Sum(buf)
+		digest := hex.EncodeToString(sum[:])
+		if args[0] == "--confirm" {
+			if info.Size != ubootenv.Mtd1Size || info.EraseSize != expectEraseSz || digest != args[1] {
+				fmt.Fprintln(os.Stderr, "confirmation failed: unexpected geometry or MD5")
+				os.Exit(1)
+			}
+			// rmdir rejects symlinks, regular files, nonempty and missing directories.
+			if err := syscall.Rmdir(pendingDir); err != nil {
+				fmt.Fprintf(os.Stderr, "cannot release pending marker: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println("CONFIRM_OK")
+			return
+		}
 		fmt.Printf("CHECK_OK size=0x%x erasesize=0x%x writesize=0x%x flags=0x%x md5=%s\n",
-			info.Size, info.EraseSize, info.WriteSize, info.Flags, hex.EncodeToString(sum[:]))
+			info.Size, info.EraseSize, info.WriteSize, info.Flags, digest)
 		return
 	}
 
-	imgPath := os.Args[1]
+	fmt.Println("WRITER_LOCKED")
+	imgPath := args[0]
 	data, err := os.ReadFile(imgPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "read input %s failed: %v\n", imgPath, err)
@@ -87,6 +129,11 @@ func main() {
 	storedCRC, wantMD5Hex, err := ubootenv.ValidateEnvBlob(data)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "invalid env image %s: %v\n", imgPath, err)
+		os.Exit(1)
+	}
+	// Bind the bytes actually held in memory to the console's selected image.
+	if len(args) == 2 && args[1] != wantMD5Hex {
+		fmt.Fprintln(os.Stderr, "input MD5 mismatch; refusing to erase")
 		os.Exit(1)
 	}
 
@@ -116,6 +163,13 @@ func main() {
 	if r1 != 0 {
 		fmt.Fprintf(os.Stderr, "ABORT: block at 0x%x is marked BAD!\n", ubootenv.EnvOffset)
 		os.Exit(1)
+	}
+	// A delayed console command may have been superseded by --confirm.
+	if len(args) == 2 {
+		if marker, err := os.Lstat(pendingDir); err != nil || !marker.IsDir() {
+			fmt.Fprintln(os.Stderr, "pending marker missing or invalid; refusing to erase")
+			os.Exit(1)
+		}
 	}
 	eraseReq := eraseInfoUser{Start: ubootenv.EnvOffset, Length: ubootenv.EnvSize}
 	step, err := eraseWithValidatedWriteSize(info.WriteSize, func() error {

@@ -27,12 +27,16 @@ func (t *TelnetClient) readBootID() (string, error) {
 	}
 	return id, nil
 }
-func (a *App) sendGuardedReboot(tc *TelnetClient, writtenBootID string) error {
+func (a *App) sendGuardedReboot(tc *TelnetClient, writtenBootID, writtenMD5 string, itb *firmwareImage) error {
 	currentBootID, err := tc.readBootID()
 	if err != nil || currentBootID != writtenBootID {
 		return fmt.Errorf("启动标识无法核对或不匹配，禁止重启")
 	}
+	if err := tc.verifyRebootEnv(writtenMD5); err != nil {
+		return err
+	}
 	a.mu.Lock()
+	a.pinnedBoot = itb
 	a.step1OK = false
 	a.mu.Unlock()
 	n, err := tc.conn.Write([]byte("reboot\r\n"))

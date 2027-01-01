@@ -50,7 +50,12 @@ type App struct {
 	busy             bool
 	step1OK          bool
 	step1BootID      string
+	step1MD5         string
 	restore          *restoreBinding
+	envPending       bool
+	upgradePending   string
+	pinnedBoot       *firmwareImage
+	fwCache          firmwareCache
 	lastProbeAt      time.Time
 	lastTelnetOnline bool
 	lastSSHOnline    bool
@@ -196,29 +201,6 @@ func (a *App) findEnvFiles() (finalPath string, stockPath string) {
 	return
 }
 
-func (a *App) findFirmwareFiles() (testITB string, sysupgrade string) {
-	for _, dir := range a.searchDirs() {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			low := strings.ToLower(e.Name())
-			full := filepath.Join(dir, e.Name())
-			if testITB == "" && (low == "test.itb" || (strings.Contains(low, "f7005tv3") && strings.HasSuffix(low, ".itb"))) {
-				testITB = full
-			}
-			if sysupgrade == "" && (low == "sysupgrade.bin" || (strings.Contains(low, "f7005tv3") && strings.Contains(low, "sysupgrade") && strings.HasSuffix(low, ".bin"))) {
-				sysupgrade = full
-			}
-		}
-	}
-	return
-}
-
 func fileDigests(p string) (size int64, md5hex string, sha256hex string, ok bool) {
 	if p == "" {
 		return 0, "", "", false
@@ -331,17 +313,23 @@ func sameUDPAddr(a, b *net.UDPAddr) bool {
 	return a != nil && b != nil && a.Port == b.Port && a.IP.Equal(b.IP)
 }
 
-func (a *App) stopTFTP() {
+func (a *App) stopTFTP() error {
 	a.mu.Lock()
+	if a.busy {
+		a.mu.Unlock()
+		return errors.New("任务执行中，不能停止 TFTP")
+	}
 	if a.tftpConn != nil {
 		_ = a.tftpConn.Close()
 		a.tftpConn = nil
 	}
 	a.tftpActive = false
+	a.pinnedBoot = nil
 	a.tftpStats = "已停止"
 	a.endTransferLocked()
 	a.mu.Unlock()
 	a.logf("INFO", "内置 TFTP 服务已停止")
+	return nil
 }
 
 func (a *App) resolveTFTPFile(name string, tr *fileTransfer) string {
@@ -355,12 +343,6 @@ func (a *App) resolveTFTPFile(name string, tr *fileTransfer) string {
 			return finalPath
 		case "mtd_env_tool":
 			return a.findEnvTool()
-		}
-	}
-	if strings.HasSuffix(strings.ToLower(name), ".itb") && !strings.ContainsAny(name, "/\\") {
-		itb, _ := a.findFirmwareFiles()
-		if strings.EqualFold(name, "test.itb") || strings.EqualFold(name, filepath.Base(itb)) {
-			return itb
 		}
 	}
 	return ""
@@ -438,15 +420,10 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 		}
 		reqFile = tr.name
 	}
-	fullPath := a.resolveTFTPFile(reqFile, tr)
-	if fullPath == "" {
-		sendTFTPError(tx, raddr, 1, "file not allowed or not found")
-		return
-	}
-	data, err := os.ReadFile(fullPath)
+	data, err := a.tftpPayload(reqFile, tr)
 	if err != nil {
-		sendTFTPError(tx, raddr, 1, "file not found")
-		a.logf("ERR", "TFTP 请求 %q 但本地读取失败 (%v)", reqFile, err)
+		sendTFTPError(tx, raddr, 1, "file not allowed or not found")
+		a.logf("ERR", "TFTP 读取文件失败 (%v)", err)
 		return
 	}
 
@@ -507,8 +484,8 @@ func (a *App) handleTFTPRRQ(raddr *net.UDPAddr, reqFile string, opts map[string]
 			}
 		}
 		if !acked {
-			a.logf("WARN", "TFTP OACK 未收到确认，回退 512 字节块继续发送")
-			blkSize = 512
+			a.logf("ERR", "TFTP OACK 未收到确认 (ACK 0)，已中止本次传输")
+			return
 		}
 	}
 
@@ -1070,6 +1047,10 @@ func (a *App) sshRun(cmd string) (string, error) {
 
 func (a *App) runStep0PrepareEnv(user, pass string) (result error) {
 	a.mu.Lock()
+	if a.envPending || a.upgradePending != "" {
+		a.mu.Unlock()
+		return errors.New("有写入结果待核查，禁止重新备份")
+	}
 	if a.busy {
 		a.mu.Unlock()
 		return fmt.Errorf("已有任务正在执行中")
@@ -1190,6 +1171,10 @@ func (a *App) prepareEnv(tc *TelnetClient) error {
 
 func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 	a.mu.Lock()
+	if a.upgradePending != "" || a.envPending && !isRestore {
+		a.mu.Unlock()
+		return errors.New("有写入结果待核查，禁止重复写入")
+	}
 	if a.busy {
 		a.mu.Unlock()
 		return fmt.Errorf("已有任务正在执行中")
@@ -1278,12 +1263,8 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 		if e != nil {
 			return fmt.Errorf("读取原厂备份失败，未写入: %w", e)
 		}
-		preOut, e := tc.exec("rm -f /tmp/env_precheck.bin && mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_precheck.bin && md5sum /tmp/env_precheck.bin", 30*time.Second)
-		if e != nil {
-			return fmt.Errorf("读取当前环境失败，未写入: %w", e)
-		}
-		if !writeEnvMatchesBackup(stock, envBytes, a.pcIP, strings.ToLower(md5HexRe.FindString(preOut))) {
-			return fmt.Errorf("当前设备环境或生成文件与备份不匹配，未写入")
+		if e := tc.precheckWriteEnv(stock, envBytes, a.pcIP); e != nil {
+			return fmt.Errorf("当前设备环境或生成文件与备份核对失败，未写入: %w", e)
 		}
 		a.mu.Lock()
 		a.restore = newRestoreBinding(bootID, stock)
@@ -1296,19 +1277,20 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 		}
 		a.mu.Lock()
 		bound := a.restore.matches(id, envBytes)
+		pending := a.envPending
 		a.mu.Unlock()
+		if pending && !bound {
+			return errors.New("待核查写入与当前启动实例或原厂备份不匹配，禁止恢复")
+		}
+		bootID = id
 		if !bound {
-			preOut, preErr := tc.exec("rm -f /tmp/env_precheck.bin && mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_precheck.bin && md5sum /tmp/env_precheck.bin", 30*time.Second)
-			if preErr != nil {
-				return fmt.Errorf("恢复被拒绝：本进程未绑定该启动实例，且无法读取当前闪存核对一致性: %w", preErr)
-			}
-			if !restoreEnvMatchesCurrent(envBytes, a.pcIP, strings.ToLower(md5HexRe.FindString(preOut))) {
-				return fmt.Errorf("恢复被拒绝：本进程未绑定该启动实例，且当前光猫环境变量与该原厂备份不匹配")
+			if e := tc.precheckRestoreEnv(envBytes, a.pcIP); e != nil {
+				return fmt.Errorf("恢复被拒绝：本进程未绑定该启动实例，且无法核对当前光猫环境与原厂备份: %w", e)
 			}
 		}
 	}
 	a.logf("INFO", "光猫拉取安全写工具 mtd_env_tool ...")
-	if _, err := tc.exec("rm -f /tmp/mtd_env_tool /tmp/env_check.bin /tmp/"+targetName, 10*time.Second); err != nil {
+	if _, err := tc.exec("rm -f /tmp/mtd_env_tool /tmp/"+targetName, 10*time.Second); err != nil {
 		return fmt.Errorf("未能确认传输准备命令完成（未动闪存）: %w", err)
 	}
 	if err := a.pullFile(tc, "mtd_env_tool"); err != nil {
@@ -1320,6 +1302,9 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 		return fmt.Errorf("mtd_env_tool 校验失败（未动闪存）")
 	}
 	a.logf("OK", "mtd_env_tool 校验通过 (MD5=%s)", toolMD5[:12])
+	if err := tc.requireIdleWriter(); err != nil {
+		return err
+	}
 
 	a.logf("INFO", "光猫拉取 %s ...", targetName)
 	if err := a.pullFile(tc, targetName); err != nil {
@@ -1330,39 +1315,38 @@ func (a *App) runWriteEnv(isRestore bool, user, pass string) error {
 		a.logf("ERR", "光猫端 %s MD5 校验失败（未动闪存）: %s", targetName, strings.TrimSpace(out))
 		return fmt.Errorf("光猫端 %s MD5 不匹配（未动闪存）", targetName)
 	}
-	a.logf("OK", "光猫 /tmp/%s MD5 核对一致，调用 mtd_env_tool 精准擦写 mtd1 @ 0x280000 ...", targetName)
-
-	out, err = tc.exec("/tmp/mtd_env_tool /tmp/"+targetName, 30*time.Second)
-	if err != nil || !strings.Contains(strings.ToLower(out), "write_ok md5="+expectedMD5) {
-		a.logf("ERR", "mtd_env_tool 写入失败！输出: %s", strings.TrimSpace(out))
-		return fmt.Errorf("写入失败: %s", strings.TrimSpace(out))
+	if isRestore {
+		a.mu.Lock()
+		a.restore = newRestoreBinding(bootID, envBytes)
+		a.mu.Unlock()
 	}
-	a.logf("OK", "mtd_env_tool 内部擦写与回读通过，开始用原厂 mtd_debug read 二次独立复核...")
-
-	out, err = tc.exec("mtd_debug read /dev/mtd1 0x280000 0x20000 /tmp/env_check.bin", 20*time.Second)
-	out2, err2 := tc.exec("md5sum /tmp/env_check.bin", 15*time.Second)
-	if err != nil || err2 != nil || !strings.Contains(strings.ToLower(out2), expectedMD5) {
-		a.logf("ERR", "二次独立回读校验失败！请切勿重启！输出: %s | %s", strings.TrimSpace(out), strings.TrimSpace(out2))
-		return fmt.Errorf("二次回读校验不匹配！切勿重启: %s", strings.TrimSpace(out2))
+	if err := a.writeAndVerify(tc, bootID, targetName, expectedMD5, isRestore); err != nil {
+		a.logf("ERR", "%v", err)
+		return err
 	}
 
 	if !isRestore {
 		a.mu.Lock()
 		a.step1OK = true
 		a.step1BootID = bootID
+		a.step1MD5 = expectedMD5
 		a.mu.Unlock()
 		a.logf("OK", "写入并回读校验 100%% 通过！(MD5=%s)。现在可以点击【步骤 2：重启并 TFTP 引导内存版】", expectedMD5)
 	} else {
 		a.mu.Lock()
 		a.step1OK = false
 		a.mu.Unlock()
-		a.logf("OK", "已安全恢复原厂 env_stock.bin 并回读校验通过！(MD5=%s)", expectedMD5)
+		a.logf("OK", "已确认当前环境与原厂 env_stock.bin 一致 (MD5=%s)", expectedMD5)
 	}
 	return nil
 }
 
-func (a *App) runStep2Reboot(user, pass string) error {
+func (a *App) runStep2Reboot(user, pass, expectedSHA string) error {
 	a.mu.Lock()
+	if a.envPending || a.upgradePending != "" {
+		a.mu.Unlock()
+		return errors.New("有写入结果待核查，禁止重启")
+	}
 	if a.busy {
 		a.mu.Unlock()
 		return fmt.Errorf("已有任务正在执行中")
@@ -1372,17 +1356,16 @@ func (a *App) runStep2Reboot(user, pass string) error {
 		return fmt.Errorf("步骤 1 尚未成功写入并回读校验，禁止重启")
 	}
 	a.busy = true
-	writtenBootID := a.step1BootID
+	writtenBootID, writtenMD5 := a.step1BootID, a.step1MD5
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
 		a.busy = false
 		a.mu.Unlock()
 	}()
-
-	itb, _ := a.findFirmwareFiles()
-	if itb == "" {
-		return fmt.Errorf("未找到 test.itb / *f7005tv3*.itb，请先放到 firmware 目录")
+	itb, err := a.confirmFirmware(true, expectedSHA)
+	if err != nil {
+		return err
 	}
 	if !a.isTFTPActive() {
 		if err := a.startTFTP(); err != nil {
@@ -1396,7 +1379,7 @@ func (a *App) runStep2Reboot(user, pass string) error {
 		return fmt.Errorf("连接 Telnet 失败: %w", err)
 	}
 	defer tc.conn.Close()
-	if err := a.sendGuardedReboot(tc, writtenBootID); err != nil {
+	if err := a.sendGuardedReboot(tc, writtenBootID, writtenMD5, itb); err != nil {
 		return err
 	}
 	time.Sleep(500 * time.Millisecond)
@@ -1428,8 +1411,19 @@ func isExpectedSysupgradeResult(out string, err error) error {
 	return fmt.Errorf("sysupgrade 结果未知，无法确认升级启动（%v，%s）", err, strings.TrimSpace(out))
 }
 
-func (a *App) runStep3Sysupgrade() error {
+func (a *App) markUpgradePending(boot string) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.upgradePending = boot
+	a.step1OK = false
+}
+
+func (a *App) runStep3Sysupgrade(expectedSHA string) error {
+	a.mu.Lock()
+	if a.envPending || a.upgradePending != "" {
+		a.mu.Unlock()
+		return errors.New("有写入结果待核查，禁止重复刷写")
+	}
 	if a.busy {
 		a.mu.Unlock()
 		return fmt.Errorf("已有任务正在执行中")
@@ -1442,20 +1436,10 @@ func (a *App) runStep3Sysupgrade() error {
 		a.mu.Unlock()
 	}()
 
-	_, sysBin := a.findFirmwareFiles()
-	if sysBin == "" {
-		return fmt.Errorf("未找到 sysupgrade.bin，请先放入 firmware 目录")
-	}
-	_, _, localSHA, ok := fileDigests(sysBin)
-	if !ok || localSHA == "" {
-		return fmt.Errorf("计算本地 sysupgrade.bin SHA256 失败")
-	}
-
-	inFile, err := os.Open(sysBin)
+	sysBin, err := a.confirmFirmware(false, expectedSHA)
 	if err != nil {
 		return err
 	}
-	defer inFile.Close()
 	return a.runUpgrade(func(script string, stdin io.Reader) (string, error) {
 		if stdin == nil {
 			return a.sshRun(script)
@@ -1464,7 +1448,7 @@ func (a *App) runStep3Sysupgrade() error {
 		cmd.Stdin = stdin
 		out, err := cmd.CombinedOutput()
 		return string(out), err
-	}, inFile, localSHA)
+	}, bytes.NewReader(sysBin.Data), sysBin.SHA256)
 }
 
 // --- HTTP Handlers & Embedded UI ---
@@ -1479,7 +1463,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	ips, hasStatic := hasLocalIP(a.pcIP)
 	finalPath, stockPath := a.findEnvFiles()
 	toolPath := a.findEnvTool()
-	itb, sysBin := a.findFirmwareFiles()
+	itb, sysBin := a.firmwareStatus()
 
 	var envFinalOK, envStockOK bool
 	var envFinalCRC, envStockCRC string
@@ -1528,6 +1512,8 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"tftp_active":       a.tftpActive,
 		"tftp_stats":        a.tftpStats,
 		"busy":              a.busy,
+		"env_pending":       a.envPending,
+		"upgrade_pending":   a.upgradePending != "",
 		"step1_ok":          a.step1OK,
 		"step0_state":       a.step0State,
 		"env_stock_present": stockPath != "",
@@ -1537,10 +1523,12 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"env_stock_ok":      envStockOK,
 		"env_stock_crc":     envStockCRC,
 		"env_tool_ok":       toolPath != "",
-		"test_itb":          filepath.Base(itb),
-		"test_itb_ok":       itb != "",
-		"sysupgrade_bin":    filepath.Base(sysBin),
-		"sysupgrade_ok":     sysBin != "",
+		"test_itb":          itb.Name,
+		"test_itb_ok":       itb.SHA256 != "",
+		"sysupgrade_bin":    sysBin.Name,
+		"sysupgrade_ok":     sysBin.SHA256 != "",
+		"boot_image":        itb,
+		"upgrade_image":     sysBin,
 		"logs":              append([]LogEntry(nil), a.logs...),
 	}
 	a.mu.Unlock()
@@ -1604,7 +1592,7 @@ func (a *App) handler() http.Handler {
 	})
 	mux.HandleFunc("/api/status", a.handleStatus)
 	mux.HandleFunc("/api/tftp/start", requirePOST(func(w http.ResponseWriter, r *http.Request) { jsonReply(w, a.startTFTP()) }))
-	mux.HandleFunc("/api/tftp/stop", requirePOST(func(w http.ResponseWriter, r *http.Request) { a.stopTFTP(); jsonReply(w, nil) }))
+	mux.HandleFunc("/api/tftp/stop", requirePOST(func(w http.ResponseWriter, r *http.Request) { jsonReply(w, a.stopTFTP()) }))
 	mux.HandleFunc("/api/step0/prepare-env", requirePOST(func(w http.ResponseWriter, r *http.Request) {
 		u, p := a.resolveCreds(r)
 		jsonReply(w, a.runStep0PrepareEnv(u, p))
@@ -1619,10 +1607,14 @@ func (a *App) handler() http.Handler {
 	}))
 	mux.HandleFunc("/api/step2/reboot", requirePOST(func(w http.ResponseWriter, r *http.Request) {
 		u, p := a.resolveCreds(r)
-		jsonReply(w, a.runStep2Reboot(u, p))
+		jsonReply(w, a.runStep2Reboot(u, p, r.URL.Query().Get("sha256")))
 	}))
 	mux.HandleFunc("/api/step3/sysupgrade", requirePOST(func(w http.ResponseWriter, r *http.Request) {
-		jsonReply(w, a.runStep3Sysupgrade())
+		err := a.runStep3Sysupgrade(r.URL.Query().Get("sha256"))
+		if err != nil {
+			a.logf("ERR", "%v", err)
+		}
+		jsonReply(w, err)
 	}))
 	return mux
 }
@@ -1676,6 +1668,7 @@ const indexHTML = `<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="st-pending" class="banner" role="alert" hidden></div>
   <div id="st-busy" class="banner" style="display:none;"><strong>任务执行中，请等待完成，切勿断电或重复点击…</strong></div>
 
   <div class="grid">
@@ -1696,14 +1689,14 @@ const indexHTML = `<!DOCTYPE html>
   <div class="card">
     <div class="step-title">步骤 0：备份原厂 env 并合成 env_final.bin</div>
     <div class="step-desc">填好 Telnet 登录信息后点击下方按钮，无需手动设置环境变量。工具会启动 TFTP 并读取原厂备份，回传失败时尝试通过当前 Telnet 会话读取。通过长度、CRC32 和 MD5 校验后，保存 <code>backup/env_stock.bin</code> 并生成 <code>env_final.bin</code>。本步骤不写闪存。</div>
-    <button data-action="1" onclick="confirmCall('确认读取并备份原厂 env 并合成 env_final.bin？', '/api/step0/prepare-env', true)">执行步骤 0：备份并合成 env</button>
+    <button data-action="1" disabled onclick="confirmCall('确认读取并备份原厂 env 并合成 env_final.bin？', '/api/step0/prepare-env', true)">执行步骤 0：备份并合成 env</button>
   </div>
 
   <div class="card">
     <div class="step-title">步骤 1：写入并双重校验 env_final.bin（mtd1 @ 0x280000）</div>
     <div class="step-desc">确认步骤 0 成功后执行。校验 <code>env_final.bin</code>（CRC32、<code>mtdparts</code>、<code>bootcmd</code>）与 <code>mtd_env_tool</code> 后精准擦写 128 KiB，并使用原厂 <code>mtd_debug read</code> 二次独立复核。写入及复核可能耗时较长，请等待结果并勿断电或重复点击。异常时请勿重启，查看具体错误并按需回退。</div>
-    <button data-action="1" onclick="confirmCall('确认向光猫 mtd1 0x280000 写入 env_final.bin？', '/api/step1/write-env', true)">执行步骤 1：写入并校验 env</button>
-    <button data-action="1" class="danger" onclick="confirmCall('确认写回原厂 env_stock.bin？', '/api/step1/restore-env', true)">紧急回退：恢复 env_stock.bin</button>
+    <button data-action="1" disabled onclick="confirmCall('确认向光猫 mtd1 0x280000 写入 env_final.bin？', '/api/step1/write-env', true)">执行步骤 1：写入并校验 env</button>
+    <button id="btn-restore" data-action="1" disabled class="danger" onclick="confirmCall('确认写回原厂 env_stock.bin？', '/api/step1/restore-env', true)">紧急回退：恢复 env_stock.bin</button>
     <div id="step1-result" class="step-desc" role="status" style="margin:8px 0 0;overflow-wrap:anywhere" hidden></div>
   </div>
 
@@ -1716,7 +1709,7 @@ const indexHTML = `<!DOCTYPE html>
   <div class="card">
     <div class="step-title">步骤 3：核对分区、上传预检并刷入正式固件（sysupgrade -n）</div>
     <div class="step-desc">核对 <code>/proc/mtd</code>（<code>mtd2=4M, mtd6=16M, mtd7=216M ubi</code>）→ 上传并校验 SHA256 → <code>sysupgrade -T</code> 预检 → <code>ubidetach -m 7</code> 与 <code>ubiformat /dev/mtd7 -y</code> → <code>sysupgrade -n</code>。</div>
-    <button data-action="1" onclick="confirmCall('确认校验上传、格式化 mtd7 并刷入正式固件？', '/api/step3/sysupgrade', false)">执行步骤 3：刷入正式固件</button>
+    <button id="btn-step3" data-action="1" disabled onclick="confirmCall('确认校验上传、格式化 mtd7 并刷入正式固件？', '/api/step3/sysupgrade', false)">执行步骤 3：刷入正式固件</button>
   </div>
 
   <div class="card">
@@ -1736,6 +1729,7 @@ function esc(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 async function callApi(url, withCreds) {
+  document.querySelectorAll('button[data-action]').forEach(btn => { btn.disabled = true; });
   const result = url.startsWith('/api/step1/') ? document.getElementById('step1-result') : null;
   if (result) {
     result.hidden = false;
@@ -1767,7 +1761,20 @@ async function callApi(url, withCreds) {
   }
   refresh();
 }
+let bootImage, upgradeImage;
+function imageSummary(label, image) {
+  if (!image || !image.sha256) return '<span class="warn">' + label + ' · ' + esc(image?.error || '未就绪') + '</span>';
+  const check = image.verified ? '<span class="ok">清单匹配</span>' : '<span class="warn">无固件清单</span>';
+  return label + ' · ' + esc(image.name) + ' (' + image.size + ' B)<br>' + check + ' · SHA256 ' + esc(image.sha256.slice(0, 12)) + '…';
+}
 function confirmCall(msg, url, withCreds) {
+  if (url.startsWith('/api/step2/') || url.startsWith('/api/step3/')) {
+    const image = url.startsWith('/api/step2/') ? bootImage : upgradeImage;
+    if (!image?.sha256) return;
+    msg += '\n' + image.name + ' (' + image.size + ' B)\nSHA256 ' + image.sha256;
+    msg += image.verified ? '\n已与固件清单核对' : '\n未找到固件清单，请先自行核对发行版摘要。';
+    url += '?sha256=' + encodeURIComponent(image.sha256);
+  }
   if (confirm(msg)) callApi(url, withCreds);
 }
 let lastLogSig = '';
@@ -1777,9 +1784,20 @@ async function refresh() {
     const r = await fetch('/api/status');
     const s = await r.json();
     document.getElementById('st-busy').style.display = s.busy ? '' : 'none';
-    document.querySelectorAll('button[data-action]').forEach(btn => { btn.disabled = !!s.busy; });
-    const btnStep2 = document.getElementById('btn-step2');
-    if (btnStep2) btnStep2.disabled = !!s.busy || !s.step1_ok;
+    const pending = document.getElementById('st-pending');
+    pending.hidden = !!s.busy || !(s.env_pending || s.upgrade_pending);
+    pending.textContent = s.upgrade_pending
+      ? '升级已开始或结果待核查，已锁定刷写。请勿断电或重启，保持连接并核实设备状态。'
+      : '环境写入待核查。请勿断电、重启或关闭本程序。紧急回退将核对设备、备份、写入锁和当前闪存。';
+    document.querySelectorAll('button[data-action]').forEach(btn => {
+      btn.disabled = !!s.busy || !!s.upgrade_pending || (!!s.env_pending && btn.id !== 'btn-restore');
+    });
+    bootImage = s.boot_image;
+    upgradeImage = s.upgrade_image;
+    const step2 = document.getElementById('btn-step2');
+    const step3 = document.getElementById('btn-step3');
+    step2.disabled = step2.disabled || !s.step1_ok || !bootImage?.sha256;
+    step3.disabled = step3.disabled || !upgradeImage?.sha256;
     document.getElementById('st-ip').innerHTML = s.has_static_ip
       ? '<span class="ok">已就绪 (' + esc(s.pc_ip) + ')</span>'
       : '<span class="warn">未配置 ' + esc(s.pc_ip) + ' (当前: ' + esc((s.local_ips || []).join(', ')) + ')</span>';
@@ -1807,14 +1825,7 @@ async function refresh() {
     document.getElementById('st-tool').innerHTML = s.env_tool_ok
       ? '<span class="ok">已就绪</span>'
       : '<span class="err">缺少 mtd-env-tool-linux-arm64</span>';
-    const fwParts = [];
-    fwParts.push(s.test_itb_ok
-      ? '<span class="ok">test.itb 就绪</span>'
-      : '<span class="warn">缺 test.itb</span>');
-    fwParts.push(s.sysupgrade_ok
-      ? '<span class="ok">sysupgrade 就绪</span>'
-      : '<span class="warn">缺 sysupgrade.bin</span>');
-    document.getElementById('st-fw').innerHTML = fwParts.join(' / ');
+    document.getElementById('st-fw').innerHTML = imageSummary('引导', bootImage) + '<br>' + imageSummary('正式', upgradeImage);
     document.getElementById('st-tftp').innerHTML = s.tftp_active
       ? '<span class="ok">运行中</span> — ' + esc(s.tftp_stats)
       : '<span class="warn">未启动</span>';
@@ -1984,37 +1995,4 @@ func main() {
 		fmt.Fprintf(os.Stderr, "启动失败: %v\n", err)
 		os.Exit(1)
 	}
-}
-func writeEnvMatchesBackup(stock, final []byte, pcIP, currentMD5 string) bool {
-	if err := ubootenv.ValidateFinalEnv(stock, final, pcIP); err != nil {
-		return false
-	}
-	_, stockMD5, err := ubootenv.ValidateEnvBlob(stock)
-	if err != nil {
-		return false
-	}
-	_, finalMD5, err := ubootenv.ValidateEnvBlob(final)
-	return err == nil && (currentMD5 == stockMD5 || currentMD5 == finalMD5)
-}
-
-func restoreEnvMatchesCurrent(stock []byte, pcIP, currentMD5 string) bool {
-	if currentMD5 == "" {
-		return false
-	}
-	if err := ubootenv.ValidateStockEnv(stock); err != nil {
-		return false
-	}
-	_, stockMD5, err := ubootenv.ValidateEnvBlob(stock)
-	if err != nil {
-		return false
-	}
-	if currentMD5 == stockMD5 {
-		return true
-	}
-	derived, err := ubootenv.BuildZWRTEnv(stock, pcIP)
-	if err != nil {
-		return false
-	}
-	_, derivedMD5, err := ubootenv.ValidateEnvBlob(derived)
-	return err == nil && currentMD5 == derivedMD5
 }
