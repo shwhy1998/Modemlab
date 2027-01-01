@@ -3,14 +3,11 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"net"
 	"regexp"
 	"strings"
 	"time"
-
-	"modemlab/tools/flasher/internal/ubootenv"
 )
 
 const (
@@ -203,7 +200,7 @@ func (a *App) receiveStock(tc *TelnetClient) ([]byte, error) {
 	a.mu.Lock()
 	a.tftpStats = "正在通过 Telnet 读取原厂备份"
 	a.mu.Unlock()
-	raw, backupErr := tc.readStockBackup()
+	raw, backupErr := tc.readEnvSnapshot("/tmp/env_stock.bin")
 	a.mu.Lock()
 	a.tftpStats = "Telnet 回传完成"
 	if backupErr != nil {
@@ -212,27 +209,6 @@ func (a *App) receiveStock(tc *TelnetClient) ([]byte, error) {
 	a.mu.Unlock()
 	if backupErr != nil {
 		return nil, fmt.Errorf("%v。Telnet 备用读取失败（%v），请排查后重试步骤 0", err, backupErr)
-	}
-	return raw, nil
-}
-
-// Never log the encoded environment. The caller checks length, CRC32 and
-// modem MD5 regardless of how the bytes arrived.
-func (tc *TelnetClient) readStockBackup() ([]byte, error) {
-	dl := time.Now().Add(60 * time.Second)
-	cmd := "echo ENV_\"\"BEGIN; if command -v base64 >/dev/null; then base64 /tmp/env_stock.bin; else busybox base64 /tmp/env_stock.bin; fi; echo ENV_\"\"END_$?"
-	out, err := tc.transferOutput(cmd, func() time.Time { return dl }, 256<<10)
-	if err != nil {
-		return nil, fmt.Errorf("未完整收到备份")
-	}
-	_, body, ok := strings.Cut(out, "ENV_BEGIN")
-	body, _, ended := strings.Cut(body, "ENV_END_0")
-	if !ok || !ended {
-		return nil, fmt.Errorf("请确认原厂系统支持 base64")
-	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(body))
-	if err != nil || len(raw) != ubootenv.EnvSize {
-		return nil, fmt.Errorf("备份编码异常或长度不等于 128 KiB")
 	}
 	return raw, nil
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -154,8 +155,9 @@ func TestMutatingEndpointsRejectGET(t *testing.T) {
 
 func TestIndexAndStatusHandlers(t *testing.T) {
 	app := &App{
+		busy:        true, // Never probe a live LAN device in a handler test.
 		baseDir:     t.TempDir(),
-		modemIP:     "192.168.1.1",
+		modemIP:     "127.0.0.1",
 		pcIP:        ubootenv.DefaultServerIP,
 		defaultUser: "root",
 	}
@@ -686,8 +688,9 @@ func TestTFTPRRQHandlesDuplicateACKAndWrongPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{
-		baseDir: dir,
-		pcIP:    "127.0.0.1",
+		baseDir:    dir,
+		pinnedBoot: &firmwareImage{Path: "test.itb", Data: payload},
+		pcIP:       "127.0.0.1",
 	}
 
 	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
@@ -796,7 +799,7 @@ func TestRebootGuardAfterFailedWrite(t *testing.T) {
 	if a.step1OK || a.busy {
 		t.Fatal("failed write must clear success and release busy")
 	}
-	if err := a.runStep2Reboot("", ""); err == nil || err.Error() != "步骤 1 尚未成功写入并回读校验，禁止重启" {
+	if err := a.runStep2Reboot("", "", ""); err == nil || err.Error() != "步骤 1 尚未成功写入并回读校验，禁止重启" {
 		t.Fatalf("reboot must be blocked after failed write: %v", err)
 	}
 }
@@ -849,16 +852,6 @@ func TestEnvMatchesBackup(t *testing.T) {
 	if envMatchesBackup(stock, other, "192.168.1.100") || envMatchesBackup([]byte("bad"), []byte("bad"), "192.168.1.100") {
 		t.Fatal("mismatched or invalid backup must be rejected")
 	}
-	_, stockMD5, _ := ubootenv.ValidateEnvBlob(stock)
-	_, finalMD5, _ := ubootenv.ValidateEnvBlob(final)
-	_, otherMD5, _ := ubootenv.ValidateEnvBlob(other)
-	if !writeEnvMatchesBackup(stock, final, "192.168.1.100", stockMD5) || !writeEnvMatchesBackup(stock, final, "192.168.1.100", finalMD5) {
-		t.Fatal("matching device and generated file rejected")
-	}
-	if writeEnvMatchesBackup(stock, final, "192.168.1.100", otherMD5) || writeEnvMatchesBackup(stock, other, "192.168.1.100", stockMD5) || writeEnvMatchesBackup([]byte("bad"), final, "192.168.1.100", stockMD5) || writeEnvMatchesBackup(stock, final, "192.168.1.100", "") {
-		t.Fatal("mismatched device, file or invalid backup accepted")
-	}
-
 }
 func TestReadBootID(t *testing.T) {
 	const id = "01234567-89ab-cdef-0123-456789abcdef"
@@ -922,19 +915,51 @@ func TestGuardedReboot(t *testing.T) {
 		{id, id, "", false, 1, false},
 		{"bad", id, "", true, 0, true},
 		{"11111111-2222-3333-4444-555555555555", id, "", true, 0, true},
+		{id, id, "changed", true, 0, true},
+		{id, id, "pending", true, 0, true},
+		{id, id, "busy", true, 0, true},
 		{id, id, "short", true, 1, false},
 		{id, id, "error", true, 1, false},
 	}
 	for _, tt := range cases {
 		client, server := net.Pipe()
 		c := &rebootStubConn{Conn: client, mode: tt.mode}
+		const digest = "0123456789abcdef0123456789abcdef"
 		go func() {
 			defer server.Close()
-			_, _ = bufio.NewReader(server).ReadString('\n')
-			_, _ = server.Write([]byte(tt.output + "\r\n0:DONE_MARK_8787\r\n"))
+			r := bufio.NewReader(server)
+			for {
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				answer, rc := "", 0
+				switch {
+				case strings.Contains(line, "boot_id"):
+					answer = tt.output
+				case strings.Contains(line, "--idle"):
+					answer = "IDLE_OK"
+					if tt.mode == "busy" {
+						rc = 1
+					}
+				case strings.Contains(line, "mtd_debug read"):
+					answer = digest + "  " + envPrecheckPath
+					if tt.mode == "changed" {
+						answer = strings.Repeat("a", 32) + "  " + envPrecheckPath
+					}
+				case strings.Contains(line, envPendingDir):
+					if tt.mode == "pending" {
+						rc = 1
+					}
+				default:
+					t.Errorf("unexpected reboot guard command %q", line)
+					return
+				}
+				fmt.Fprintf(server, "%s\r\n%d:DONE_MARK_8787\r\n", answer, rc)
+			}
 		}()
 		a := &App{step1OK: true}
-		err := a.sendGuardedReboot(&TelnetClient{conn: c}, tt.expected)
+		err := a.sendGuardedReboot(&TelnetClient{conn: c}, tt.expected, digest, &firmwareImage{})
 		_ = client.Close()
 		if (err != nil) != tt.wantErr || c.writes != tt.wantWrites || a.step1OK != tt.wantOK {
 			t.Errorf("output=%q mode=%q: err=%v writes=%d step1OK=%v; want err=%v writes=%d step1OK=%v", tt.output, tt.mode, err, c.writes, a.step1OK, tt.wantErr, tt.wantWrites, tt.wantOK)
@@ -958,33 +983,5 @@ func TestRestoreBinding(t *testing.T) {
 	stock[0] ^= 1
 	if b.matches("boot-a", stock) {
 		t.Fatal("modified backup accepted")
-	}
-}
-
-func TestRestoreEnvMatchesCurrent(t *testing.T) {
-	stock, err := ubootenv.BuildEnv([][2]string{{"baudrate", "115200"}, {"ipaddr", "192.168.1.1"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	derived, err := ubootenv.BuildZWRTEnv(stock, "192.168.1.100")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := ubootenv.BuildEnv([][2]string{{"baudrate", "115200"}, {"ipaddr", "192.168.1.2"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, stockMD5, _ := ubootenv.ValidateEnvBlob(stock)
-	_, derivedMD5, _ := ubootenv.ValidateEnvBlob(derived)
-	_, otherMD5, _ := ubootenv.ValidateEnvBlob(other)
-
-	if !restoreEnvMatchesCurrent(stock, "192.168.1.100", stockMD5) || !restoreEnvMatchesCurrent(stock, "192.168.1.100", derivedMD5) {
-		t.Fatal("matching stock or derived current env must be accepted for restore")
-	}
-	if restoreEnvMatchesCurrent(stock, "192.168.1.100", otherMD5) || restoreEnvMatchesCurrent(stock, "192.168.1.100", "") {
-		t.Fatal("mismatched or empty current env must be rejected for restore")
-	}
-	if restoreEnvMatchesCurrent(derived, "192.168.1.100", derivedMD5) {
-		t.Fatal("non-stock ZWRT env must be rejected as restore source")
 	}
 }

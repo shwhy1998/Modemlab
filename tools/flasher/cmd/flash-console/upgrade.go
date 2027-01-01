@@ -11,7 +11,14 @@ import (
 // Run under BusyBox ash. A missing or unreadable source of evidence must
 // never be interpreted as an empty mount table or an unattached UBI.
 const upgradeGuard = `
-stop() { echo "MODEMLAB_STOP $*" >&2; exit 1; }
+owned_guard=
+stop() {
+	if [ -n "$owned_guard" ]; then
+		rmdir "$owned_guard" || { echo MODEMLAB_BLOCKED >&2; exit 1; }
+	fi
+	echo "MODEMLAB_STOP $*" >&2
+	exit 1
+}
 check_boot() {
 	boot=$(cat /proc/sys/kernel/random/boot_id) || stop boot_id
 	[ "$boot" = "$1" ] || stop "boot_id changed"
@@ -52,20 +59,31 @@ check_idle() {
 `
 
 const upgradeProbe = upgradeGuard + `
-check_idle
 boot=$(cat /proc/sys/kernel/random/boot_id) || stop boot_id
 echo "MODEMLAB_BOOT $boot"
+[ ! -d "/tmp/.modemlab-upgrade-$boot" ] || { echo MODEMLAB_BLOCKED; exit 1; }
+check_idle
 cat /proc/mtd
 `
 
 // Only locally calculated digests and a validated UUID enter shell code.
-// Verify the exact partition table checked by Go again in the SSH session
-// that performs the destructive operations, without reconnecting.
+// One SSH session owns the upload, checks and flash. The probe is advisory:
+// mkdir must win before touching the shared image. Only an explicit preflight
+// rejection releases the directory. Never clean it up on signals or EXIT.
 const upgradeApply = `
 check_hash() {
 	sum=$(sha256sum "$1") || stop "sha256sum $1"
 	[ "${sum%% *}" = "$2" ] || stop "SHA256 mismatch: $1"
 }
+check_boot "$expected_boot"
+guard="/tmp/.modemlab-upgrade-$expected_boot"
+(umask 077; mkdir "$guard") || {
+	[ -d "$guard" ] || stop "cannot create upgrade guard"
+	echo MODEMLAB_BLOCKED >&2
+	exit 1
+}
+owned_guard=$guard
+rm -f /tmp/sysupgrade.bin && (umask 077; set -C; cat > /tmp/sysupgrade.bin) || stop "upload"
 check_hash /tmp/sysupgrade.bin "$image_sha"
 sysupgrade -T /tmp/sysupgrade.bin || stop "sysupgrade -T"
 check_boot "$expected_boot"
@@ -77,6 +95,9 @@ if [ "$attached" = yes ]; then
 	check_idle
 	[ "$attached" = no ] || stop "mtd7 still attached"
 fi
+check_boot "$expected_boot"
+mkdir "$owned_guard/formatting" || stop "cannot mark formatting"
+owned_guard=
 echo MODEMLAB_FORMATTING
 ubiformat /dev/mtd7 -y || { echo MODEMLAB_FORMAT_FAILED; exit 1; }
 echo MODEMLAB_FORMATTED
@@ -84,29 +105,36 @@ sysupgrade -n /tmp/sysupgrade.bin
 `
 
 func (a *App) runUpgrade(run func(string, io.Reader) (string, error), image io.Reader, localSHA string) error {
+	const warning = "切勿断电、重启或重复刷写，请保持连接并检查设备状态"
+	const blocked = "本次启动已有升级记录或无法确认独占，已阻止重复上传和格式化。"
 	a.logf("INFO", "核对 F7005TV3、内存根文件系统、分区表和 mtd7 使用状态...")
 	out, err := run(upgradeProbe, nil)
+	_, snapshot, _ := strings.Cut(out, "MODEMLAB_BOOT ")
+	boot, mtd, ok := strings.Cut(snapshot, "\n")
+	validBoot := ok && regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`).MatchString(boot) && boot != "00000000-0000-0000-0000-000000000000"
+	if validBoot && strings.Contains(out, "MODEMLAB_BLOCKED") {
+		a.markUpgradePending(boot)
+		return fmt.Errorf("%s%s", blocked, warning)
+	}
 	if err != nil {
 		return fmt.Errorf("设备安全检查失败（未格式化）：%w (%s)", err, strings.TrimSpace(out))
 	}
-	_, snapshot, _ := strings.Cut(out, "MODEMLAB_BOOT ")
-	boot, mtd, ok := strings.Cut(snapshot, "\n")
-	if !ok || !regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`).MatchString(boot) {
+	if !validBoot {
 		return fmt.Errorf("无法确认本次启动标识（未格式化）")
 	}
 	if err := validateZWRTProcMTD(mtd); err != nil {
 		return fmt.Errorf("设备安全检查失败（未格式化）：%w", err)
 	}
-	a.logf("INFO", "上传正式固件至 /tmp/sysupgrade.bin...")
-	bind := upgradeGuard + "expected_boot=" + boot + "\ncheck_boot \"$expected_boot\"\n"
-	out, err = run(bind+"rm -f /tmp/sysupgrade.bin && cat > /tmp/sysupgrade.bin", image)
-	if err != nil {
-		return fmt.Errorf("上传失败（未格式化）：%w (%s)", err, strings.TrimSpace(out))
+	if !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(localSHA) {
+		return fmt.Errorf("本地固件 SHA256 无效（未格式化）")
 	}
-	a.logf("INFO", "校验 SHA256 和 sysupgrade -T，复查安全条件后格式化 mtd7 并升级。切勿断电！")
-	digests := fmt.Sprintf("image_sha=%s\nmtd_sha=%x\n", localSHA, sha256.Sum256([]byte(mtd)))
-	out, err = run(bind+digests+upgradeApply, nil)
-	const warning = "切勿断电、重启或重复刷写，请保持连接并检查设备状态"
+	a.logf("INFO", "独占上传 /tmp/sysupgrade.bin，校验 SHA256 和 sysupgrade -T，复查安全条件后格式化 mtd7 并升级。切勿断电！")
+	bind := fmt.Sprintf("expected_boot=%s\nimage_sha=%s\nmtd_sha=%x\n", boot, localSHA, sha256.Sum256([]byte(mtd)))
+	out, err = run(upgradeGuard+bind+upgradeApply, image)
+	if strings.Contains(out, "MODEMLAB_STOP ") && !strings.Contains(out, "MODEMLAB_FORMAT") && !strings.Contains(out, "MODEMLAB_BLOCKED") {
+		return fmt.Errorf("升级前检查失败（未格式化）：%s", strings.TrimSpace(out))
+	}
+	a.markUpgradePending(boot)
 	_, result, formatted := strings.Cut(out, "MODEMLAB_FORMATTED\n")
 	switch {
 	case formatted:
@@ -117,8 +145,8 @@ func (a *App) runUpgrade(run func(string, io.Reader) (string, error), image io.R
 		return nil
 	case strings.Contains(out, "MODEMLAB_FORMAT_FAILED"):
 		return fmt.Errorf("mtd7 格式化失败，闪存可能已更改。%s（%s）", warning, strings.TrimSpace(out))
-	case strings.Contains(out, "MODEMLAB_STOP ") && !strings.Contains(out, "MODEMLAB_FORMATTING"):
-		return fmt.Errorf("升级前检查失败（未格式化）：%s", strings.TrimSpace(out))
+	case strings.Contains(out, "MODEMLAB_BLOCKED"):
+		return fmt.Errorf("%s%s", blocked, warning)
 	default:
 		return fmt.Errorf("mtd7 格式化结果未知，闪存可能已更改。%s（%v，%s）", warning, err, strings.TrimSpace(out))
 	}
