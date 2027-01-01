@@ -209,13 +209,13 @@ func (a *App) runUpgrade(run func(string, io.Reader) (string, error), image io.R
 		return fmt.Errorf("升级前检查失败（未格式化）：%s", strings.TrimSpace(out))
 	}
 	a.markUpgradePending(boot)
-	_, result, formatted := strings.Cut(out, "MODEMLAB_FORMATTED\n")
+	_, result, formatted := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "MODEMLAB_FORMATTED\n")
 	switch {
 	case formatted:
 		if checkErr := isExpectedSysupgradeResult(result, err); checkErr != nil {
 			return fmt.Errorf("mtd7 已格式化，%w。%s", checkErr, warning)
 		}
-		a.logf("OK", "已观察到 sysupgrade 启动，尚未确认完成。切勿断电或重复刷写，等待设备自动重启后访问 http://%s 核实。", a.modemIP)
+		a.logf("WARN", "已收到 sysupgrade 启动提示，升级可能已交接，刷写结果待核实。切勿断电、手动重启或重复刷写。等待设备自动重启后访问 http://%s，核对运行时间和正式固件挂载状态。", a.modemIP)
 		return nil
 	case strings.Contains(out, "MODEMLAB_FORMAT_FAILED"):
 		return fmt.Errorf("mtd7 格式化失败，闪存可能已更改。%s（%s）", warning, strings.TrimSpace(out))

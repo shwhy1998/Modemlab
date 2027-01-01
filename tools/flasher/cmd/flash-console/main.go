@@ -1388,8 +1388,37 @@ func (a *App) runStep2Reboot(user, pass, expectedSHA string) error {
 	return nil
 }
 
+// procd may replace itself with upgraded before replying to ubus. Match only
+// the stage-2 request emitted by this firmware's sysupgrade -n, including its
+// options. json-c can escape slashes and insert spaces in the request.
+func isUbusHandoffDisconnect(line string) bool {
+	payload, ok := strings.CutPrefix(line, "Command failed: ubus call system sysupgrade ")
+	if !ok {
+		return false
+	}
+	payload, ok = strings.CutSuffix(payload, " (Connection failed)")
+	var compact bytes.Buffer
+	if !ok || json.Compact(&compact, []byte(payload)) != nil {
+		return false
+	}
+	const expected = `{"prefix":"/tmp/root","path":"/tmp/sysupgrade.bin","command":"/lib/upgrade/do_stage2","options":{"save_partitions":1,"add_provisioning":0}}`
+	return strings.ReplaceAll(compact.String(), "\\/", "/") == expected
+}
+
 func isExpectedSysupgradeResult(out string, err error) error {
-	low := strings.ToLower(out)
+	start := regexp.MustCompile(`(?im)^(?:[^\n]*upgrade: )?commencing upgrade\. closing all shell sessions\.[ \t\r]*$`).FindStringIndex(out)
+	checked := out
+	handoff := false
+	if start != nil {
+		// Exempt only a single call immediately following the start message.
+		// Keep scanning all other output and preserve the original for errors.
+		line, rest, _ := strings.Cut(strings.TrimSpace(out[start[1]:]), "\n")
+		if isUbusHandoffDisconnect(strings.TrimSpace(line)) {
+			handoff = true
+			checked = out[:start[1]] + "\n" + rest
+		}
+	}
+	low := strings.ToLower(checked)
 	for _, marker := range []string{
 		"failed", "failure", "error", "invalid image", "not supported", "no such file",
 		"not found", "cannot ", "can't ", "checksum mismatch", "corrupt", "aborted",
@@ -1401,11 +1430,15 @@ func isExpectedSysupgradeResult(out string, err error) error {
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() != 255 && exitErr.ExitCode() >= 0 {
+		// UBUS_STATUS_CONNECTION_FAILED is 10. The non-TTY ubus CLI
+		// returns -10, which is reported as 246 by the remote shell.
+		if handoff && (exitErr.ExitCode() == 246 || exitErr.ExitCode() == 10) {
+			return nil
+		}
 		return fmt.Errorf("sysupgrade 执行失败：%w (%s)", err, strings.TrimSpace(out))
 	}
 	// SSH may close after the start message. A disconnect alone proves nothing.
-	start := regexp.MustCompile(`(?m)^(?:[^\n]*upgrade: )?commencing upgrade\. closing all shell sessions\.\s*$`)
-	if (err == nil || exitErr != nil && exitErr.ExitCode() == 255) && start.MatchString(low) {
+	if (err == nil || exitErr != nil && exitErr.ExitCode() == 255) && start != nil {
 		return nil
 	}
 	return fmt.Errorf("sysupgrade 结果未知，无法确认升级启动（%v，%s）", err, strings.TrimSpace(out))
