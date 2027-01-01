@@ -1709,6 +1709,7 @@ const indexHTML = `<!DOCTYPE html>
   <div class="card">
     <div class="step-title">步骤 3：核对分区、上传预检并刷入正式固件（sysupgrade -n）</div>
     <div class="step-desc">核对 <code>/proc/mtd</code>（<code>mtd2=4M, mtd6=16M, mtd7=216M ubi</code>）→ 上传并校验 SHA256 → <code>sysupgrade -T</code> 预检 → <code>ubidetach -m 7</code> 与 <code>ubiformat /dev/mtd7 -y</code> → <code>sysupgrade -n</code>。</div>
+    <div class="step-desc">若只有系统健康监测服务 <code>ubihealthd</code> 占用目标 UBI，工具会在预检通过后临时停止它并复查。仍有占用时会在格式化前中止。</div>
     <button id="btn-step3" data-action="1" disabled onclick="confirmCall('确认校验上传、格式化 mtd7 并刷入正式固件？', '/api/step3/sysupgrade', false)">执行步骤 3：刷入正式固件</button>
   </div>
 
