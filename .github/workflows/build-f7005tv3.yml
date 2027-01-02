@@ -3,24 +3,35 @@ name: Build ZWRT for ZTE F7005TV3
 on:
   workflow_dispatch:
     inputs:
-      branch:
-        description: 'Upstream fxfall/ZWRT branch'
-        required: false
-        default: 'next'
       publish_release:
-        description: 'Publish GitHub Release (only allowed on main)'
+        description: 'Publish GitHub Release (locked during pre-adaptation)'
         required: false
         type: boolean
-        default: true
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  reject-locked:
+    if: inputs.publish_release || github.ref != 'refs/heads/prep/zwrt-master'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          if [ "${{ inputs.publish_release }}" = "true" ]; then
+            echo "::error::Firmware publishing is locked during pre-adaptation."
+          else
+            echo "::error::Pre-adaptation workflow may only run on refs/heads/prep/zwrt-master (got ${{ github.ref }})."
+          fi
+          exit 1
+
   build:
+    # Pre-adaptation lock. Only this branch may build, with publishing disabled.
+    if: github.ref == 'refs/heads/prep/zwrt-master' && !inputs.publish_release
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
+      UPSTREAM_BRANCH: master
       CCACHE_COMPILERCHECK: content
       CCACHE_SLOPPINESS: file_macro,locale,time_macros
       CCACHE_MAXSIZE: 4G
@@ -73,8 +84,6 @@ jobs:
             upx-ucl unzip wget xmlto xxd zlib1g-dev zstd
 
       - name: Clone fxfall/ZWRT
-        env:
-          UPSTREAM_BRANCH: ${{ github.event.inputs.branch || 'next' }}
         run: |
           git clone --depth=1 -b "$UPSTREAM_BRANCH" https://github.com/fxfall/ZWRT.git zwrt
           cd zwrt
@@ -84,7 +93,6 @@ jobs:
           echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
           echo "COMMIT_DATE=$COMMIT_DATE" >> "$GITHUB_ENV"
           echo "COMMIT_MSG=$COMMIT_MSG" >> "$GITHUB_ENV"
-          echo "UPSTREAM_BRANCH=$UPSTREAM_BRANCH" >> "$GITHUB_ENV"
           echo "Upstream: $UPSTREAM_BRANCH @ $SHORT_SHA ($COMMIT_DATE) - $COMMIT_MSG"
 
       - name: Restore ccache and dl cache
@@ -93,10 +101,9 @@ jobs:
           path: |
             zwrt/.ccache
             zwrt/dl
-          key: zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-${{ github.run_id }}
+          key: zwrt-master-f7005tv3-v2-${{ github.run_id }}
           restore-keys: |
-            zwrt-f7005tv3-${{ env.UPSTREAM_BRANCH }}-
-            zwrt-f7005tv3-
+            zwrt-master-f7005tv3-v2-
 
       - name: Update and install feeds
         working-directory: zwrt
@@ -115,7 +122,7 @@ jobs:
           done
           ./scripts/feeds install -a
 
-      - name: Inject Modemlab overlay and strip router packages
+      - name: Inject Modemlab overlay
         run: |
           mkdir -p \
             zwrt/files/usr/bin \
@@ -136,162 +143,12 @@ jobs:
           sh -n zwrt/files/etc/init.d/modemlab
           sh -n zwrt/files/etc/uci-defaults/99-modemlab-pure-bridge
 
-          python3 - <<'PY'
-          import pathlib
-          import re
-          import sys
-
-          pattern = re.compile(r'^(luci.*|uhttpd.*|rpcd.*|firewall4|dnsmasq.*|odhcp6c|odhcpd.*|ppp|ppp-mod-pppoe|default-settings.*)$')
-          targets = [
-              pathlib.Path('zwrt/target/linux/zte/image/pon-onus.mk'),
-              pathlib.Path('zwrt/target/linux/zte/zx279133/target.mk'),
-              pathlib.Path('zwrt/include/target.mk'),
-          ]
-
-          for path in targets:
-              if not path.is_file():
-                  print(f'ERROR: missing expected Makefile: {path}', file=sys.stderr)
-                  sys.exit(1)
-              lines = path.read_text(encoding='utf-8').splitlines(keepends=True)
-              out = []
-              removed = []
-
-              for raw in lines:
-                  nl = '\n' if raw.endswith('\n') else ''
-                  body = raw[:-1] if nl else raw
-                  stripped = body.lstrip()
-                  if stripped.startswith('#'):
-                      out.append(raw)
-                      continue
-
-                  cont = body.rstrip().endswith('\\')
-                  code = body.rstrip()[:-1] if cont else body
-                  indent_len = len(code) - len(code.lstrip(' \t'))
-                  indent = code[:indent_len]
-                  rest = code[indent_len:]
-
-                  m_assign = re.match(r'^([A-Za-z0-9_.-]+\s*(?::=|\+=|\?=|=)\s*)(.*)$', rest)
-                  if m_assign:
-                      prefix = m_assign.group(1)
-                      tokens = m_assign.group(2).split()
-                  else:
-                      prefix = ''
-                      tokens = rest.split()
-
-                  kept = []
-                  line_removed = False
-                  for tok in tokens:
-                      if pattern.match(tok):
-                          removed.append(tok)
-                          line_removed = True
-                      else:
-                          kept.append(tok)
-
-                  if not line_removed:
-                      out.append(raw)
-                      continue
-
-                  if kept or prefix:
-                      rebuilt = indent + prefix + ' '.join(kept)
-                      if cont:
-                          rebuilt = rebuilt.rstrip() + ' \\'
-                      out.append(rebuilt + nl)
-                  else:
-                      if not cont:
-                          for idx in range(len(out) - 1, -1, -1):
-                              prev_nl = '\n' if out[idx].endswith('\n') else ''
-                              prev_body = out[idx][:-1] if prev_nl else out[idx]
-                              if prev_body.strip() == '' or prev_body.lstrip().startswith('#'):
-                                  break
-                              if prev_body.rstrip().endswith('\\'):
-                                  out[idx] = prev_body.rstrip()[:-1].rstrip() + prev_nl
-                              break
-
-              for idx, line in enumerate(out):
-                  b = line.rstrip('\n')
-                  if b.lstrip().startswith('#'):
-                      continue
-                  if b.rstrip().endswith('\\'):
-                      nxt = out[idx + 1].rstrip('\n') if idx + 1 < len(out) else ''
-                      if nxt.strip() == '':
-                          print(f'ERROR: dangling line continuation in {path}:{idx + 1}: {b!r}', file=sys.stderr)
-                          sys.exit(1)
-
-              path.write_text(''.join(out), encoding='utf-8')
-              print(f'{path}: removed {len(removed)} token(s): {removed}')
-          PY
-
       - name: Configure zte_f7005tv3
-        working-directory: zwrt
         run: |
-          cat > .config <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y
-          CONFIG_DEVEL=y
-          CONFIG_CCACHE=y
-          CONFIG_TARGET_ROOTFS_INITRAMFS=y
-          CONFIG_PACKAGE_dropbear=y
-          CONFIG_PACKAGE_nftables-json=y
-          CONFIG_PACKAGE_kmod-nft-core=y
-          CONFIG_PACKAGE_ip-full=y
-          CONFIG_PACKAGE_ip-bridge=y
-          CONFIG_PACKAGE_zte-pon-tools=y
-          CONFIG_PACKAGE_zte-core=y
-          CONFIG_PACKAGE_zte-wan-ports=y
-          CONFIG_PACKAGE_kmod-zte-npu-pon=y
-          CONFIG_PACKAGE_kmod-zte-direct-ge=y
-          CONFIG_PACKAGE_mtd=y
-          CONFIG_PACKAGE_ubi-utils=y
-          CONFIG_PACKAGE_nand-utils=y
-          # CONFIG_PACKAGE_ethtool is not set
-          CONFIG_PACKAGE_ethtool-full=y
-          CONFIG_PACKAGE_cpufreq=y
-          # CONFIG_PACKAGE_luci is not set
-          # CONFIG_PACKAGE_luci-base is not set
-          # CONFIG_PACKAGE_luci-light is not set
-          # CONFIG_PACKAGE_luci-app-firewall is not set
-          # CONFIG_PACKAGE_luci-app-zte-pon is not set
-          # CONFIG_PACKAGE_luci-app-zte-sqm is not set
-          # CONFIG_PACKAGE_luci-app-cpufreq is not set
-          # CONFIG_PACKAGE_uhttpd is not set
-          # CONFIG_PACKAGE_rpcd is not set
-          # CONFIG_PACKAGE_firewall4 is not set
-          # CONFIG_PACKAGE_dnsmasq-full is not set
-          # CONFIG_PACKAGE_dnsmasq is not set
-          # CONFIG_PACKAGE_odhcp6c is not set
-          # CONFIG_PACKAGE_odhcpd-ipv6only is not set
-          # CONFIG_PACKAGE_ppp is not set
-          # CONFIG_PACKAGE_ppp-mod-pppoe is not set
-          # CONFIG_PACKAGE_default-settings is not set
-          # CONFIG_PACKAGE_default-settings-chn is not set
-          EOF
-          make defconfig
-
-          echo "Checking forbidden router/LuCI packages..."
-          if grep -E '^CONFIG_PACKAGE_(luci|uhttpd|rpcd|firewall4|dnsmasq|odhcpd|odhcp6c|ppp|default-settings)(-[a-zA-Z0-9-]+)?=(y|m)$' .config; then
-            echo "ERROR: Forbidden router/LuCI package enabled in .config!" >&2
-            exit 1
-          fi
-
-          echo "Checking required pure-bridge packages..."
-          for req in \
-            CONFIG_CCACHE=y \
-            CONFIG_PACKAGE_dropbear=y \
-            CONFIG_PACKAGE_nftables-json=y \
-            CONFIG_PACKAGE_kmod-nft-core=y \
-            CONFIG_PACKAGE_ip-full=y \
-            CONFIG_PACKAGE_ip-bridge=y \
-            CONFIG_PACKAGE_zte-pon-tools=y \
-            CONFIG_PACKAGE_kmod-zte-npu-pon=y \
-            CONFIG_PACKAGE_kmod-zte-direct-ge=y \
-            CONFIG_PACKAGE_ethtool-full=y; do
-            if ! grep -qxF "$req" .config; then
-              echo "ERROR: Missing required config line: $req" >&2
-              exit 1
-            fi
-          done
-          grep -E 'CONFIG_TARGET_zte|f7005tv3|CONFIG_CCACHE|CONFIG_PACKAGE_(dropbear|nftables-json|kmod-nft-core|ip-full|ip-bridge|zte-pon-tools|kmod-zte-npu-pon|kmod-zte-direct-ge|ethtool)=' .config || true
+          python3 firmware/prepare.py zwrt --apply
+          rm -rf zwrt/tmp
+          make -C zwrt defconfig
+          python3 firmware/prepare.py zwrt --check-config
 
       - name: Download source packages
         working-directory: zwrt
@@ -310,12 +167,31 @@ jobs:
 
       - name: Stage release files
         run: |
-          mkdir -p release_out
-          TARGET_DIR="zwrt/bin/targets/zte/zx279133"
-          ls -la "$TARGET_DIR"
-          cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/
-          cp "$TARGET_DIR"/*f7005tv3*sysupgrade*.bin release_out/
-          cp "$TARGET_DIR"/*f7005tv3*initramfs*.itb release_out/test.itb
+          set -euo pipefail
+          shopt -s nullglob
+          target_dir=zwrt/bin/targets/zte/zx279133
+          board=zte-zx279133-zte_f7005tv3
+          require_one() {
+            local label=$1
+            shift
+            if [[ $# != 1 || ! -f "${1:-}" || ! -s "${1:-}" ]]; then
+              echo "Expected one nonempty $label for $board, found $# candidate(s)" >&2
+              return 1
+            fi
+            printf '%s\n' "$1"
+          }
+          manifest=$(require_one manifest "$target_dir"/*-"$board".manifest)
+          python3 firmware/prepare.py zwrt --check-manifest "$manifest"
+          initramfs=$(require_one initramfs "$target_dir"/*-"$board"-initramfs.itb)
+          sysupgrade=$(require_one sysupgrade "$target_dir"/*-"$board"-squashfs-sysupgrade.bin)
+          prefix=${manifest%.manifest}
+          [[ $initramfs == "$prefix-initramfs.itb" && $sysupgrade == "$prefix-squashfs-sysupgrade.bin" ]] || {
+            echo "Manifest and image build prefixes differ" >&2
+            exit 1
+          }
+          mkdir release_out
+          cp "$initramfs" "$sysupgrade" release_out/
+          cp "$initramfs" release_out/test.itb
           cd release_out
           sha256sum * > sha256sums.txt
           ls -lh

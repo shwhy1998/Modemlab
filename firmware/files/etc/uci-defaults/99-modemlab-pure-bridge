@@ -31,6 +31,8 @@ fi
 [ "$DROPBEAR_CHANGED" -eq 1 ] && uci commit dropbear
 
 # Clean up unused router WAN sections without touching br-lan, br-iptv, or pon devices
+PRESERVED_LAN_IP="$(uci -q get network.lan.ipaddr)"
+PRESERVED_LAN_MASK="$(uci -q get network.lan.netmask)"
 NET_CHANGED=0
 for s in wan wan6; do
 	if uci -q get "network.$s" >/dev/null 2>&1; then
@@ -67,6 +69,16 @@ fi
 
 # Ensure default timezone
 SYS_CHANGED=0
+# Protect preserved LAN management config from later 99-zte-onu-network overwrite.
+# Fresh config_generate seeds CIDR '192.168.1.1/24' with empty netmask; let
+# 99-zte-onu-network normalize that fresh default while shielding existing configs.
+if [ "$(uci -q get system.@system[0].zte_onu_net_init)" != "1" ] && \
+   [ -n "$PRESERVED_LAN_IP" ] && \
+   { [ -n "$PRESERVED_LAN_MASK" ] || [ "$PRESERVED_LAN_IP" != "192.168.1.1/24" ]; } && \
+   uci -q get system.@system[0] >/dev/null 2>&1; then
+	uci -q set system.@system[0].zte_onu_net_init='1'
+	SYS_CHANGED=1
+fi
 if [ -z "$(uci -q get system.@system[0].zonename)" ]; then
 	uci set system.@system[0].zonename='Asia/Shanghai'
 	SYS_CHANGED=1
