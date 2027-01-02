@@ -160,6 +160,7 @@ class PrepareTests(unittest.TestCase):
             (seed + f"\n{other}=y\n", other),
             (seed.replace("kmod-nnp=y", "kmod-nnp=m"), "kmod-nnp"),
             (seed + "\nCONFIG_PACKAGE_luci-app-zte-pon=y\n", "luci-app-zte-pon"),
+            (seed + "\nCONFIG_PACKAGE_luci-lib-nixio=y\n", "luci-lib-nixio"),
             (seed + "\nCONFIG_PACKAGE_rpcd=m\n", "rpcd"),
             (seed + "\nCONFIG_PACKAGE_nftables-nojson=y\n", "nftables-nojson"),
             (seed + "\nCONFIG_TARGET_PER_DEVICE_ROOTFS=y\n", "CONFIG_TARGET_PER_DEVICE_ROOTFS"),
@@ -168,7 +169,13 @@ class PrepareTests(unittest.TestCase):
         ):
             config.write_text(sample, encoding="utf-8")
             self.prepare(root, "--check-config", error=error)
-        config.write_text(seed + '\nCONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"\n', encoding="utf-8")
+        config.write_text(
+            seed
+            + '\nCONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"\n'
+            + "CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray=y\n"
+            + "CONFIG_PACKAGE_luci-lib-nixio_openssl=y\n",
+            encoding="utf-8",
+        )
         self.prepare(root, "--check-config")
         config.write_text(seed, encoding="utf-8")
 

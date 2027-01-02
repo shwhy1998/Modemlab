@@ -130,7 +130,9 @@ def check_config(path):
             raise ValueError(f"{path}: unexpected target profile: {line}")
     packages = {"y": set(), "m": set()}
     for line in lines:
-        if match := re.fullmatch(r"CONFIG_PACKAGE_(.+)=([ym])", line):
+        # Kconfig sub-options under uninstalled packages use underscores
+        # (e.g. CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray, CONFIG_PACKAGE_luci-lib-nixio_openssl).
+        if match := re.fullmatch(r"CONFIG_PACKAGE_([A-Za-z0-9.+-]+)=([ym])", line):
             packages[match[2]].add(match[1])
     check_packages(packages["y"], packages["y"] | packages["m"])
 
