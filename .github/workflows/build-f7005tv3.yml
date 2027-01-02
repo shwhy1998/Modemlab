@@ -3,8 +3,13 @@ name: Build ZWRT for ZTE F7005TV3
 on:
   workflow_dispatch:
     inputs:
+      publish_prerelease:
+        description: 'Publish GitHub Pre-release (f7005tv3-pre-*, prep/zwrt-master only)'
+        required: false
+        type: boolean
+        default: false
       publish_release:
-        description: 'Publish GitHub Release (locked during pre-adaptation)'
+        description: 'Publish formal GitHub Release (locked during pre-adaptation)'
         required: false
         type: boolean
         default: false
@@ -19,7 +24,7 @@ jobs:
     steps:
       - run: |
           if [ "${{ inputs.publish_release }}" = "true" ]; then
-            echo "::error::Firmware publishing is locked during pre-adaptation."
+            echo "::error::Formal firmware publishing is locked during pre-adaptation."
           else
             echo "::error::Pre-adaptation workflow may only run on refs/heads/prep/zwrt-master (got ${{ github.ref }})."
           fi
@@ -28,6 +33,8 @@ jobs:
   build:
     # Pre-adaptation lock. Only this branch may build, with publishing disabled.
     if: github.ref == 'refs/heads/prep/zwrt-master' && !inputs.publish_release
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -189,11 +196,13 @@ jobs:
             echo "Manifest and image build prefixes differ" >&2
             exit 1
           }
+          echo "===== Manifest summary ($(wc -l < "$manifest") packages) ====="
+          grep -E '^(kmod-nnp|nnp-firmware|zte-|npu-qos|sqm-npu-policy|nftables|kmod-nft|ip-|ethtool|cpufreq|dropbear)' "$manifest" || true
           mkdir release_out
-          cp "$initramfs" "$sysupgrade" release_out/
+          cp "$initramfs" "$sysupgrade" "$manifest" release_out/
           cp "$initramfs" release_out/test.itb
           cd release_out
-          sha256sum * > sha256sums.txt
+          rm -f sha256sums.txt && sha256sum * > sha256sums.txt
           ls -lh
           cat sha256sums.txt
 
@@ -203,6 +212,45 @@ jobs:
           name: zwrt-f7005tv3-${{ env.SHORT_SHA }}
           path: release_out/*
           retention-days: 30
+
+      - name: Publish GitHub Pre-release
+        if: github.ref == 'refs/heads/prep/zwrt-master' && inputs.publish_prerelease == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BUILD_DATE=$(date -u +%Y%m%d)
+          TAG="f7005tv3-pre-${BUILD_DATE}-${SHORT_SHA}"
+          NOTES=$(cat <<EOF
+          本版本为基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) \`${UPSTREAM_BRANCH}\` @ \`${SHORT_SHA}\` (${COMMIT_DATE}) 的 **F7005TV3 预发布测试固件**，仅供评估验证。
+
+          - 上游提交：${COMMIT_MSG}
+          - 目标机型：\`zte_f7005tv3\`（ZTE ZXHN F7005TV3，HW V3.1，vid=4）
+          - 固件形态：精简纯桥接固件，内置 \`Modemlab\`（\`v0.3.4\`，\`:80\`）与 \`dropbear\`，已裁剪 \`LuCI\` / \`uhttpd\` / \`rpcd\` / \`firewall4\` / \`dnsmasq\` / \`odhcpd\` / \`ppp\`
+          - 已知限制：
+            - [fxfall/ZWRT#839](https://github.com/fxfall/ZWRT/issues/839) 无标签裸桥（\`pon + lan1\`）双向硬件卸载仍待上游确认；现网环境请继续使用正式版 \`f7005tv3-20261230-2a3c1b1\`。
+            - 当前内嵌控制台尚未适配 \`kmod-nnp\` 新诊断路径（\`/sys/kernel/debug/nnp/l2br\`），旧诊断视图会安全降级。
+            - 建议优先使用 \`test.itb\` 进行内存启动评估，随包附带完整 \`.manifest\` 供核查已装软件包。
+
+          ### SHA256
+          \`\`\`text
+          $(cat release_out/sha256sums.txt)
+          \`\`\`
+          EOF
+          )
+          gh release create "$TAG" release_out/* \
+            --repo "${{ github.repository }}" \
+            --prerelease \
+            --latest=false \
+            --target "${{ github.sha }}" \
+            --title "ZWRT F7005TV3 Pre-release (${BUILD_DATE} / ${SHORT_SHA})" \
+            --notes "$NOTES" || \
+          gh release upload "$TAG" release_out/* --repo "${{ github.repository }}" --clobber
+          OLD_TAGS="$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName --jq ".[] | select(.tagName | startswith(\"f7005tv3-pre-\")) | select(.tagName != \"${TAG}\") | .tagName")"
+          for old_tag in $OLD_TAGS; do
+            echo "Pruning old pre-release: $old_tag"
+            gh release delete "$old_tag" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          done
 
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main' && inputs.publish_release == true
